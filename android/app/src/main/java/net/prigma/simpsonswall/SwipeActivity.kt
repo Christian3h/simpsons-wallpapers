@@ -321,11 +321,12 @@ class SwipeActivity : Activity() {
                 if (history.size > 20) history.removeFirst()
 
                 val base = Prefs.apiUrl(this)
+                val user = Prefs.userName(this)
                 io.execute {
                     when (action) {
-                        "like" -> ApiClient.rate(base, card.item.id, 5)
-                        "mid" -> ApiClient.rate(base, card.item.id, 3)
-                        "ban" -> ApiClient.ban(base, card.item.id, true)
+                        "like" -> ApiClient.rate(base, card.item.id, 5, user)
+                        "mid" -> ApiClient.rate(base, card.item.id, 3, user)
+                        "ban" -> ApiClient.ban(base, card.item.id, true, user)
                     }
                 }
 
@@ -349,11 +350,12 @@ class SwipeActivity : Activity() {
             return
         }
         val base = Prefs.apiUrl(this)
+        val user = Prefs.userName(this)
         io.execute {
             if (prev.action == "ban") {
-                ApiClient.ban(base, prev.card.item.id, false)
+                ApiClient.ban(base, prev.card.item.id, false, user)
             } else {
-                ApiClient.rate(base, prev.card.item.id, prev.prevScore)
+                ApiClient.rate(base, prev.card.item.id, prev.prevScore, user)
             }
         }
         current?.let { queue.addFirst(it) }
@@ -377,12 +379,13 @@ class SwipeActivity : Activity() {
     private fun ensureQueue() {
         if (loading || queue.size >= 4) return
         val base = Prefs.apiUrl(this)
+        val user = Prefs.userName(this)
         if (base.isBlank()) return
         loading = true
         io.execute {
             try {
                 while (queue.size < 5 && !isFinishing) {
-                    val item = ApiClient.fetchNext(base) ?: break
+                    val item = ApiClient.fetchNext(base, user) ?: break
                     val bmp = ApiClient.downloadCached(this, item) ?: continue
                     val deckCard = DeckCard(item, bmp)
                     runOnUiThread {
@@ -413,7 +416,18 @@ class SwipeActivity : Activity() {
         frontCard.visibility = View.VISIBLE
         frontImg.setImageBitmap(previewBitmap(cur.rawBitmap))
         val sc = cur.item.score?.let { "${it}★" } ?: "Sin votar"
-        frontMeta.text = "${cur.item.width}×${cur.item.height} · $sc"
+        val others = cur.item.ratings.joinToString(" · ") { r ->
+            val v = buildList {
+                if (r.score != null) add("${r.score}★")
+                if (r.banned) add("Vetada")
+            }.joinToString("/")
+            "${r.displayName}: $v"
+        }
+        frontMeta.text = if (others.isNotEmpty()) {
+            "${cur.item.width}×${cur.item.height} · $sc · $others"
+        } else {
+            "${cur.item.width}×${cur.item.height} · $sc"
+        }
 
         val next = queue.firstOrNull()
         if (next != null) {

@@ -28,6 +28,8 @@ struct Cli {
     tilt: f32,
     #[arg(long, help = "Optional Cloudflare Worker API URL for syncing ratings/bans")]
     api_url: Option<String>,
+    #[arg(long, help = "Optional profile name for per-user ratings/bans (e.g. Christian)")]
+    user: Option<String>,
     #[command(subcommand)]
     cmd: Option<Command>,
 }
@@ -167,6 +169,19 @@ fn main() -> Result<()> {
         }
     }
 
+    if let Some(ref name) = cli.user {
+        let cleaned = name.trim();
+        if !cleaned.is_empty() {
+            let _ = store.set_meta("user_name", cleaned);
+        }
+    }
+    let active_user = cli
+        .user
+        .clone()
+        .or_else(|| store.get_meta("user_name").ok().flatten())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     match cli.cmd.unwrap_or(Command::Tray { seconds: None, minutes: 30 }) {
         Command::Tray { seconds, minutes } => {
             let secs = match seconds {
@@ -192,20 +207,32 @@ fn main() -> Result<()> {
         Command::Rate { score } => {
             let cur = store.current_id()?.context("no current wallpaper set yet")?;
             store.set_score(&cur, Some(score))?;
-            sync_post(cli.api_url.as_deref(), "/api/rate", json!({ "id": cur, "score": score }));
+            let mut body = json!({ "id": cur, "score": score });
+            if let Some(ref u) = active_user {
+                body["user"] = json!(u);
+            }
+            sync_post(cli.api_url.as_deref(), "/api/rate", body);
             println!("Rated {cur} -> {score}★");
         }
         Command::Ban => {
             let cur = store.current_id()?.context("no current wallpaper set yet")?;
             store.set_banned(&cur, true)?;
-            sync_post(cli.api_url.as_deref(), "/api/ban", json!({ "id": cur, "banned": true }));
+            let mut body = json!({ "id": cur, "banned": true });
+            if let Some(ref u) = active_user {
+                body["user"] = json!(u);
+            }
+            sync_post(cli.api_url.as_deref(), "/api/ban", body);
             println!("Banned {cur}. Switching to next...");
             let next = store.pick_next(30, None)?;
             apply_wallpaper(&store, &cli.library, &next.id, opts)?;
         }
         Command::Unban { id } => {
             store.set_banned(&id, false)?;
-            sync_post(cli.api_url.as_deref(), "/api/ban", json!({ "id": id, "banned": false }));
+            let mut body = json!({ "id": id, "banned": false });
+            if let Some(ref u) = active_user {
+                body["user"] = json!(u);
+            }
+            sync_post(cli.api_url.as_deref(), "/api/ban", body);
             println!("Unbanned {id}");
         }
         Command::Status => {

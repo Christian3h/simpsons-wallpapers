@@ -5,30 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Simpsons Wallpapers — Curador</title>
 <style>
-  :root { --bg:#0c0e12; --panel:#151922; --border:#273042; --text:#eef1f6; --muted:#97a2b6; --yellow:#facc15; --red:#f87171; --blue:#38bdf8; }
+  :root { --bg:#0c0e12; --panel:#151922; --border:#273042; --text:#eef1f6; --muted:#97a2b6; --yellow:#facc15; --red:#f87171; --blue:#38bdf8; --green:#34d399; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif; }
-  header { padding:16px 20px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  header { padding:14px 20px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
   h1 { margin:0; font-size:18px; }
   h1 span { color:var(--yellow); }
   .stats { font-size:12.5px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; }
   .stats b { color:var(--text); }
+  .profile-bar { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+  .profile-input-wrap { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .profile-input-wrap label { font-size:12.5px; color:var(--muted); }
+  input[type="text"] { background:#0c0f15; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:13px; width:170px; font-family:inherit; }
+  .user-chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .chip { background:#1d2330; border:1px solid var(--border); border-radius:999px; padding:4px 10px; font-size:12px; color:var(--muted); cursor:pointer; }
+  .chip.active { background:var(--yellow); border-color:var(--yellow); color:#111318; font-weight:700; }
   main { max-width:1360px; margin:0 auto; padding:16px 20px 48px; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; }
   button { background:#1d2330; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; font-family:inherit; }
   button.active { background:var(--yellow); color:#12141a; border-color:var(--yellow); font-weight:600; }
   button.danger { border-color:#5a282c; color:var(--red); }
   button.primary { background:var(--blue); color:#07131d; border-color:var(--blue); font-weight:700; }
-  .hero { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; margin-bottom:18px; display:grid; grid-template-columns:1fr 260px; gap:16px; align-items:center; }
+  .hero { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; margin-bottom:18px; display:grid; grid-template-columns:1fr 290px; gap:16px; align-items:center; }
   @media (max-width:860px) { .hero { grid-template-columns:1fr; } }
   .hero img { width:100%; max-height:60vh; object-fit:contain; border-radius:10px; background:#07080b; }
   .stars { display:flex; gap:6px; margin:10px 0; }
   .stars button { flex:1; font-size:16px; padding:8px 0; }
   .stars button.sel { background:var(--yellow); color:#111; border-color:var(--yellow); }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .all-votes { margin-top:12px; padding-top:10px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:5px; }
+  .vote-pill { display:inline-flex; gap:4px; align-items:center; background:#1d2330; border:1px solid var(--border); border-radius:999px; padding:2px 8px; font-size:11px; color:var(--text); }
+  .vote-pill.ban { color:var(--red); border-color:#5a282c; }
+  .vote-pill.star { color:var(--yellow); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
   .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
   .card img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:#07080b; cursor:pointer; }
   .card-info { padding:8px 10px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+  .card-votes { padding:0 10px 9px; display:flex; flex-wrap:wrap; gap:4px; }
   .badge { font-size:11px; color:var(--yellow); font-weight:600; }
   .badge.ban { color:var(--red); }
 </style>
@@ -39,6 +51,15 @@
   <div class="stats" id="stats">Cargando...</div>
 </header>
 <main>
+  <section class="profile-bar">
+    <div class="profile-input-wrap">
+      <label for="user-name">Tu nombre:</label>
+      <input type="text" id="user-name" maxlength="40" placeholder="Ej: Christian" />
+      <button class="primary" id="btn-set-user">Usar perfil</button>
+    </div>
+    <div class="user-chips" id="user-chips"></div>
+  </section>
+
   <section class="hero">
     <img id="hero-img" alt="Wallpaper actual" />
     <div>
@@ -50,21 +71,49 @@
         <button class="primary" id="btn-next">Siguiente aleatorio ponderado →</button>
         <button class="danger" id="btn-ban">No volver a mostrar</button>
       </div>
+      <div class="all-votes">
+        <span style="font-weight:600;color:var(--text);">Votos de todos:</span>
+        <div id="hero-votes" style="display:flex;flex-wrap:wrap;gap:5px;"></div>
+      </div>
     </div>
   </section>
 
   <div class="bar" id="filters">
     <button data-f="all" class="active">Todas</button>
-    <button data-f="favorites">Favoritas (4–5★)</button>
-    <button data-f="rated">Puntuadas</button>
+    <button data-f="favorites">Mis favoritas (4–5★)</button>
+    <button data-f="rated">Mis puntuadas</button>
     <button data-f="unrated">Sin votar</button>
-    <button data-f="banned">Vetadas</button>
+    <button data-f="banned">Mis vetadas</button>
+    <button data-f="any_rated">Con votos (todos)</button>
   </div>
   <div class="grid" id="grid"></div>
 </main>
 <script>
+const STORAGE_KEY = "simpsons_wall_user";
 let current = null;
 let filter = "all";
+let userName = (localStorage.getItem(STORAGE_KEY) || "").trim();
+
+const userInput = document.getElementById("user-name");
+userInput.value = userName;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[ch]));
+}
+
+function userQuery() {
+  return userName ? `user=${encodeURIComponent(userName)}` : "";
+}
+
+function withQuery(path, extra = {}) {
+  const qs = new URLSearchParams();
+  if (userName) qs.set("user", userName);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined && v !== null) qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `${path}?${s}` : path;
+}
 
 async function api(url, opts) {
   const res = await fetch(url, opts);
@@ -72,17 +121,49 @@ async function api(url, opts) {
   return res.json();
 }
 
+function renderVotePills(ratings) {
+  if (!ratings || ratings.length === 0) return `<span style="color:var(--muted);font-size:11px;">Nadie votó aún</span>`;
+  return ratings.map(r => {
+    const parts = [];
+    if (r.score) parts.push(`${r.score}★`);
+    if (r.banned) parts.push("Vetada");
+    const cls = r.banned ? "ban" : "star";
+    return `<span class="vote-pill ${cls}">${esc(r.display_name)}: ${parts.join(" · ")}</span>`;
+  }).join("");
+}
+
+async function loadUsers() {
+  const data = await api("/api/users");
+  const wrap = document.getElementById("user-chips");
+  const curId = (userName || "default").toLowerCase();
+  wrap.innerHTML = data.users.map(u => {
+    const active = u.id === curId ? "active" : "";
+    return `<span class="chip ${active}" data-name="${esc(u.display_name)}">${esc(u.display_name)} (${u.rated}★ · ${u.banned}✕)</span>`;
+  }).join("");
+  wrap.querySelectorAll(".chip").forEach(el => {
+    el.onclick = () => {
+      userName = el.dataset.name;
+      userInput.value = userName;
+      localStorage.setItem(STORAGE_KEY, userName);
+      reloadAll();
+    };
+  });
+}
+
 async function loadStats() {
-  const s = await api("/api/stats");
+  const s = await api(withQuery("/api/stats"));
   document.getElementById("stats").innerHTML =
-    `<span>Total <b>${s.total}</b></span><span>Puntuadas <b>${s.rated}</b></span><span>Sin votar <b>${s.unrated}</b></span><span>Vetadas <b>${s.banned}</b></span><span>Prom. <b>${s.avg_score ?? "—"}</b></span>`;
+    `<span>Perfil <b>${esc(s.display_name || "General")}</b></span><span>Total <b>${s.total}</b></span><span>Puntuadas <b>${s.rated}</b></span><span>Sin votar <b>${s.unrated}</b></span><span>Vetadas <b>${s.banned}</b></span><span>Prom. <b>${s.avg_score ?? "—"}</b></span>`;
 }
 
 function renderHero(item) {
   current = item;
+  const label = userName || "General";
   document.getElementById("hero-img").src = item.image_url;
   document.getElementById("hero-id").textContent = item.id;
   document.getElementById("hero-meta").textContent = `${item.enh_w}×${item.enh_h} · ${item.category} · visto ${item.shown_count}x`;
+  document.getElementById("hero-votes").innerHTML = renderVotePills(item.ratings);
+
   const stars = document.getElementById("stars");
   stars.innerHTML = [1,2,3,4,5].map(n =>
     `<button data-s="${n}" class="${item.score === n ? "sel" : ""}">${n}★</button>`
@@ -90,32 +171,44 @@ function renderHero(item) {
   stars.querySelectorAll("button").forEach(b => {
     b.onclick = async () => {
       const s = Number(b.dataset.s);
-      await api("/api/rate", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ id: current.id, score: s }) });
+      await api("/api/rate", {
+        method:"POST",
+        headers:{"content-type":"application/json"},
+        body: JSON.stringify({ id: current.id, score: s, user: userName })
+      });
+      await Promise.all([loadStats(), loadUsers(), loadGrid()]);
       current.score = s;
+      const curId = (userName || "default").toLowerCase();
+      const others = (current.ratings || []).filter(r => r.user_id !== curId);
+      const prev = (current.ratings || []).find(r => r.user_id === curId);
+      others.push({ user_id: curId, display_name: userName || "General", score: s, banned: prev ? prev.banned : current.banned });
+      current.ratings = others;
       renderHero(current);
-      loadStats();
-      loadGrid();
     };
   });
   const banBtn = document.getElementById("btn-ban");
-  banBtn.textContent = item.banned ? "Quitar veto (restaurar)" : "No volver a mostrar";
+  banBtn.textContent = item.banned
+    ? `Quitar veto para ${label}`
+    : `No volver a mostrar (${label})`;
 }
 
 async function nextWallpaper() {
-  renderHero(await api("/api/next"));
+  renderHero(await api(withQuery("/api/next")));
   loadStats();
+  loadUsers();
 }
 
 async function loadGrid() {
-  const data = await api(`/api/wallpapers?filter=${filter}&limit=48`);
+  const data = await api(withQuery("/api/wallpapers", { filter, limit: 48 }));
   const g = document.getElementById("grid");
   g.innerHTML = data.items.map(it => `
     <div class="card">
-      <img src="${it.image_url}" loading="lazy" alt="${it.id}" data-id="${it.id}" />
+      <img src="${it.image_url}" loading="lazy" alt="${esc(it.id)}" data-id="${esc(it.id)}" />
       <div class="card-info">
         <span>${it.enh_w}×${it.enh_h}</span>
         <span class="badge ${it.banned ? "ban" : ""}">${it.banned ? "Vetada" : (it.score ? it.score + "★" : "Sin votar")}</span>
       </div>
+      <div class="card-votes">${it.ratings && it.ratings.length ? renderVotePills(it.ratings) : ""}</div>
     </div>
   `).join("");
   g.querySelectorAll("img").forEach((img, idx) => {
@@ -123,14 +216,30 @@ async function loadGrid() {
   });
 }
 
+async function reloadAll() {
+  await Promise.all([loadStats(), loadUsers(), nextWallpaper(), loadGrid()]);
+}
+
+document.getElementById("btn-set-user").onclick = () => {
+  userName = userInput.value.trim().slice(0, 40);
+  userInput.value = userName;
+  localStorage.setItem(STORAGE_KEY, userName);
+  reloadAll();
+};
+userInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") document.getElementById("btn-set-user").click();
+});
 document.getElementById("btn-next").onclick = nextWallpaper;
 document.getElementById("btn-ban").onclick = async () => {
   if (!current) return;
   const newBan = !current.banned;
-  await api("/api/ban", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ id: current.id, banned: newBan }) });
+  await api("/api/ban", {
+    method:"POST",
+    headers:{"content-type":"application/json"},
+    body: JSON.stringify({ id: current.id, banned: newBan, user: userName })
+  });
   if (newBan) await nextWallpaper(); else { current.banned = false; renderHero(current); }
-  loadStats();
-  loadGrid();
+  await Promise.all([loadStats(), loadUsers(), loadGrid()]);
 };
 document.querySelectorAll("#filters button").forEach(b => {
   b.onclick = () => {
@@ -140,7 +249,7 @@ document.querySelectorAll("#filters button").forEach(b => {
   };
 });
 
-Promise.all([loadStats(), nextWallpaper(), loadGrid()]).catch(e => console.error(e));
+reloadAll().catch(e => console.error(e));
 </script>
 </body>
 </html>

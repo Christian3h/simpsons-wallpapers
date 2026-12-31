@@ -53,6 +53,7 @@ class ControlWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         val exec = Executors.newSingleThreadExecutor()
         val base = Prefs.apiUrl(context)
+        val user = Prefs.userName(context)
         val curId = Prefs.currentId(context)
         when (intent.action) {
             ACTION_NEXT -> {
@@ -63,12 +64,12 @@ class ControlWidgetProvider : AppWidgetProvider() {
                 if (curId != null) {
                     Prefs.setCurrent(context, curId, score)
                     refreshAll(context)
-                    exec.execute { ApiClient.rate(base, curId, score) }
+                    exec.execute { ApiClient.rate(base, curId, score, user) }
                 }
             }
             ACTION_BAN -> {
                 if (curId != null) {
-                    exec.execute { ApiClient.ban(base, curId, true) }
+                    exec.execute { ApiClient.ban(base, curId, true, user) }
                     context.sendBroadcast(Intent(SimpsonsWallpaperService.ACTION_FORCE_NEXT).setPackage(context.packageName))
                 }
             }

@@ -15,9 +15,31 @@ export interface WallpaperRow {
   updated_at: number;
 }
 
+interface UserProfile {
+  id: string;
+  displayName: string;
+}
+
+interface WallpaperRatingRow {
+  wallpaper_id: string;
+  user_id: string;
+  display_name: string;
+  score: number | null;
+  banned: number;
+}
+
+interface WallpaperRating {
+  user_id: string;
+  display_name: string;
+  score: number | null;
+  banned: boolean;
+}
+
 type OptionalEnv = Env & {
   API_TOKEN?: string;
 };
+
+const DEFAULT_USER: UserProfile = { id: "default", displayName: "General" };
 
 const WEIGHT_BY_SCORE: Record<string, number> = {
   "1": 1,
@@ -57,6 +79,23 @@ function isAuthorized(request: Request, env: OptionalEnv): boolean {
   return timingSafeEqual(auth, expected);
 }
 
+function parseUser(raw: string | null | undefined): UserProfile {
+  if (typeof raw !== "string") return DEFAULT_USER;
+  // Strip control chars, collapse whitespace, cap length to 40 chars
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!cleaned) return DEFAULT_USER;
+  return {
+    id: cleaned.toLowerCase(),
+    displayName: cleaned,
+  };
+}
+
+function ensureUserStmt(db: D1Database, user: UserProfile): D1PreparedStatement {
+  return db
+    .prepare(`INSERT OR IGNORE INTO users (id, display_name) VALUES (?, ?)`)
+    .bind(user.id, user.displayName);
+}
+
 function pickWeighted(rows: WallpaperRow[]): WallpaperRow {
   let total = 0;
   const weights = rows.map((r) => {
@@ -75,12 +114,52 @@ function pickWeighted(rows: WallpaperRow[]): WallpaperRow {
   return rows[rows.length - 1];
 }
 
-function withImageUrl(row: WallpaperRow) {
+function withImageUrl(row: WallpaperRow, user: UserProfile, ratings: WallpaperRating[] = []) {
   return {
     ...row,
     banned: row.banned === 1,
+    user: user.id,
+    display_name: user.displayName,
+    ratings,
     image_url: `/api/img/${encodeURIComponent(row.id)}`,
   };
+}
+
+async function fetchRatingsByWallpaper(
+  db: D1Database,
+  wallpaperIds: string[],
+): Promise<Map<string, WallpaperRating[]>> {
+  const map = new Map<string, WallpaperRating[]>();
+  if (wallpaperIds.length === 0) return map;
+
+  // D1 caps bound parameters per statement at 100; chunk safely at 80
+  for (let i = 0; i < wallpaperIds.length; i += 80) {
+    const chunk = wallpaperIds.slice(i, i + 80);
+    const placeholders = chunk.map(() => "?").join(",");
+    const res = await db
+      .prepare(
+        `SELECT uw.wallpaper_id, uw.user_id, u.display_name, uw.score, uw.banned
+         FROM user_wallpapers uw
+         JOIN users u ON u.id = uw.user_id
+         WHERE uw.wallpaper_id IN (${placeholders})
+           AND (uw.score IS NOT NULL OR uw.banned = 1)
+         ORDER BY u.display_name COLLATE NOCASE ASC`,
+      )
+      .bind(...chunk)
+      .all<WallpaperRatingRow>();
+
+    for (const r of res.results) {
+      const list = map.get(r.wallpaper_id) ?? [];
+      list.push({
+        user_id: r.user_id,
+        display_name: r.display_name,
+        score: r.score,
+        banned: r.banned === 1,
+      });
+      map.set(r.wallpaper_id, list);
+    }
+  }
+  return map;
 }
 
 export default {
@@ -101,38 +180,85 @@ export default {
     }
 
     try {
+      if (path === "/api/users" && request.method === "GET") {
+        const res = await env.DB.prepare(
+          `SELECT
+             u.id,
+             u.display_name,
+             COALESCE(SUM(CASE WHEN uw.banned = 0 AND uw.score IS NOT NULL THEN 1 ELSE 0 END), 0) AS rated,
+             COALESCE(SUM(CASE WHEN uw.banned = 1 THEN 1 ELSE 0 END), 0) AS banned,
+             COALESCE(SUM(uw.shown_count), 0) AS shown,
+             ROUND(AVG(CASE WHEN uw.banned = 0 AND uw.score IS NOT NULL THEN uw.score END), 2) AS avg_score
+           FROM users u
+           LEFT JOIN user_wallpapers uw ON uw.user_id = u.id
+           GROUP BY u.id, u.display_name
+           ORDER BY u.display_name COLLATE NOCASE ASC`,
+        ).all();
+        return json({ users: res.results });
+      }
+
       if (path === "/api/stats" && request.method === "GET") {
+        const user = parseUser(url.searchParams.get("user"));
         const stats = await env.DB.prepare(
           `SELECT
              COUNT(*) AS total,
-             SUM(CASE WHEN banned = 1 THEN 1 ELSE 0 END) AS banned,
-             SUM(CASE WHEN banned = 0 AND score IS NOT NULL THEN 1 ELSE 0 END) AS rated,
-             SUM(CASE WHEN banned = 0 AND score IS NULL THEN 1 ELSE 0 END) AS unrated,
-             ROUND(AVG(CASE WHEN banned = 0 AND score IS NOT NULL THEN score END), 2) AS avg_score
-           FROM wallpapers`
-        ).first();
-        return json(stats ?? { total: 0, banned: 0, rated: 0, unrated: 0, avg_score: null });
+             COALESCE(SUM(CASE WHEN COALESCE(uw.banned, 0) = 1 THEN 1 ELSE 0 END), 0) AS banned,
+             COALESCE(SUM(CASE WHEN COALESCE(uw.banned, 0) = 0 AND uw.score IS NOT NULL THEN 1 ELSE 0 END), 0) AS rated,
+             COALESCE(SUM(CASE WHEN COALESCE(uw.banned, 0) = 0 AND uw.score IS NULL THEN 1 ELSE 0 END), 0) AS unrated,
+             ROUND(AVG(CASE WHEN COALESCE(uw.banned, 0) = 0 AND uw.score IS NOT NULL THEN uw.score END), 2) AS avg_score
+           FROM wallpapers w
+           LEFT JOIN user_wallpapers uw ON uw.wallpaper_id = w.id AND uw.user_id = ?`,
+        )
+          .bind(user.id)
+          .first();
+        return json({
+          ...(stats ?? { total: 0, banned: 0, rated: 0, unrated: 0, avg_score: null }),
+          user: user.id,
+          display_name: user.displayName,
+        });
       }
 
       if (path === "/api/next" && request.method === "GET") {
+        const user = parseUser(url.searchParams.get("user"));
         const excludeRecent = Math.max(0, Math.min(200, Number(url.searchParams.get("exclude_recent") ?? "30") || 30));
         const category = url.searchParams.get("category");
-        const params: (string | number)[] = [];
+        const extraParams: (string | number)[] = [];
         let catClause = "";
         if (category === "landscape" || category === "square") {
-          catClause = "AND category = ?";
-          params.push(category);
+          catClause = "AND w.category = ?";
+          extraParams.push(category);
         }
 
         const recentRes = await env.DB.prepare(
-          `SELECT id FROM wallpapers WHERE banned = 0 AND last_shown_at IS NOT NULL ${catClause} ORDER BY last_shown_at DESC LIMIT ?`
-        ).bind(...params, excludeRecent).all<{ id: string }>();
+          `SELECT uw.wallpaper_id AS id
+           FROM user_wallpapers uw
+           JOIN wallpapers w ON w.id = uw.wallpaper_id
+           WHERE uw.user_id = ?
+             AND uw.banned = 0
+             AND uw.last_shown_at IS NOT NULL
+             ${catClause}
+           ORDER BY uw.last_shown_at DESC
+           LIMIT ?`,
+        )
+          .bind(user.id, ...extraParams, excludeRecent)
+          .all<{ id: string }>();
 
         const recentIds = new Set(recentRes.results.map((r) => r.id));
 
         const allRes = await env.DB.prepare(
-          `SELECT * FROM wallpapers WHERE banned = 0 ${catClause}`
-        ).bind(...params).all<WallpaperRow>();
+          `SELECT
+             w.id, w.r2_key, w.category, w.orig_w, w.orig_h, w.enh_w, w.enh_h, w.aspect, w.frame_mode,
+             uw.score AS score,
+             COALESCE(uw.banned, 0) AS banned,
+             uw.last_shown_at AS last_shown_at,
+             COALESCE(uw.shown_count, 0) AS shown_count,
+             COALESCE(uw.updated_at, w.updated_at) AS updated_at
+           FROM wallpapers w
+           LEFT JOIN user_wallpapers uw ON uw.wallpaper_id = w.id AND uw.user_id = ?
+           WHERE COALESCE(uw.banned, 0) = 0 ${catClause}`,
+        )
+          .bind(user.id, ...extraParams)
+          .all<WallpaperRow>();
 
         if (allRes.results.length === 0) {
           return json({ error: "no_eligible_wallpapers" }, 404);
@@ -143,17 +269,33 @@ export default {
         const chosen = pickWeighted(pool);
 
         const now = Math.floor(Date.now() / 1000);
+        const ratingsMap = await fetchRatingsByWallpaper(env.DB, [chosen.id]);
+
         ctx.waitUntil(
-          env.DB.prepare(
-            `UPDATE wallpapers SET last_shown_at = ?, shown_count = shown_count + 1, updated_at = ? WHERE id = ?`
-          ).bind(now, now, chosen.id).run()
+          env.DB.batch([
+            ensureUserStmt(env.DB, user),
+            env.DB.prepare(
+              `INSERT INTO user_wallpapers (user_id, wallpaper_id, last_shown_at, shown_count, updated_at)
+               VALUES (?, ?, ?, 1, ?)
+               ON CONFLICT(user_id, wallpaper_id) DO UPDATE SET
+                 last_shown_at = excluded.last_shown_at,
+                 shown_count = user_wallpapers.shown_count + 1,
+                 updated_at = excluded.updated_at`,
+            ).bind(user.id, chosen.id, now, now),
+          ]),
         );
 
-        return json(withImageUrl({ ...chosen, last_shown_at: now, shown_count: chosen.shown_count + 1 }));
+        return json(
+          withImageUrl(
+            { ...chosen, last_shown_at: now, shown_count: chosen.shown_count + 1 },
+            user,
+            ratingsMap.get(chosen.id) ?? [],
+          ),
+        );
       }
 
       if (path === "/api/rate" && request.method === "POST") {
-        const body = await request.json<{ id?: string; score?: number | null }>();
+        const body = await request.json<{ id?: string; score?: number | null; user?: string }>();
         if (!body.id || typeof body.id !== "string") {
           return json({ error: "invalid_id" }, 400);
         }
@@ -161,48 +303,92 @@ export default {
         if (score !== null && (!Number.isInteger(score) || score < 1 || score > 5)) {
           return json({ error: "invalid_score" }, 400);
         }
+        const exists = await env.DB.prepare(`SELECT id FROM wallpapers WHERE id = ?`).bind(body.id).first();
+        if (!exists) return json({ error: "not_found" }, 404);
+
+        const user = parseUser(body.user ?? url.searchParams.get("user"));
         const now = Math.floor(Date.now() / 1000);
-        const res = await env.DB.prepare(
-          `UPDATE wallpapers SET score = ?, updated_at = ? WHERE id = ?`
-        ).bind(score, now, body.id).run();
-        if (res.meta.changes === 0) return json({ error: "not_found" }, 404);
-        return json({ ok: true, id: body.id, score });
+        await env.DB.batch([
+          ensureUserStmt(env.DB, user),
+          env.DB.prepare(
+            `INSERT INTO user_wallpapers (user_id, wallpaper_id, score, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id, wallpaper_id) DO UPDATE SET
+               score = excluded.score,
+               updated_at = excluded.updated_at`,
+          ).bind(user.id, body.id, score, now),
+        ]);
+        return json({ ok: true, id: body.id, user: user.id, display_name: user.displayName, score });
       }
 
       if (path === "/api/ban" && request.method === "POST") {
-        const body = await request.json<{ id?: string; banned?: boolean }>();
+        const body = await request.json<{ id?: string; banned?: boolean; user?: string }>();
         if (!body.id || typeof body.id !== "string" || typeof body.banned !== "boolean") {
           return json({ error: "invalid_payload" }, 400);
         }
+        const exists = await env.DB.prepare(`SELECT id FROM wallpapers WHERE id = ?`).bind(body.id).first();
+        if (!exists) return json({ error: "not_found" }, 404);
+
+        const user = parseUser(body.user ?? url.searchParams.get("user"));
         const now = Math.floor(Date.now() / 1000);
         const bannedInt = body.banned ? 1 : 0;
-        const res = await env.DB.prepare(
-          `UPDATE wallpapers SET banned = ?, updated_at = ? WHERE id = ?`
-        ).bind(bannedInt, now, body.id).run();
-        if (res.meta.changes === 0) return json({ error: "not_found" }, 404);
-        return json({ ok: true, id: body.id, banned: body.banned });
+        await env.DB.batch([
+          ensureUserStmt(env.DB, user),
+          env.DB.prepare(
+            `INSERT INTO user_wallpapers (user_id, wallpaper_id, banned, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id, wallpaper_id) DO UPDATE SET
+               banned = excluded.banned,
+               updated_at = excluded.updated_at`,
+          ).bind(user.id, body.id, bannedInt, now),
+        ]);
+        return json({ ok: true, id: body.id, user: user.id, display_name: user.displayName, banned: body.banned });
       }
 
       if (path === "/api/wallpapers" && request.method === "GET") {
+        const user = parseUser(url.searchParams.get("user"));
         const filter = url.searchParams.get("filter") ?? "all";
         const limit = Math.max(1, Math.min(120, Number(url.searchParams.get("limit") ?? "48") || 48));
         const offset = Math.max(0, Number(url.searchParams.get("offset") ?? "0") || 0);
 
         let where = "";
-        if (filter === "rated") where = "WHERE banned = 0 AND score IS NOT NULL";
-        else if (filter === "unrated") where = "WHERE banned = 0 AND score IS NULL";
-        else if (filter === "banned") where = "WHERE banned = 1";
-        else if (filter === "favorites") where = "WHERE banned = 0 AND score >= 4";
+        if (filter === "rated") where = "WHERE COALESCE(uw.banned, 0) = 0 AND uw.score IS NOT NULL";
+        else if (filter === "unrated") where = "WHERE COALESCE(uw.banned, 0) = 0 AND uw.score IS NULL";
+        else if (filter === "banned") where = "WHERE COALESCE(uw.banned, 0) = 1";
+        else if (filter === "favorites") where = "WHERE COALESCE(uw.banned, 0) = 0 AND uw.score >= 4";
+        else if (filter === "any_rated") {
+          where = "WHERE EXISTS (SELECT 1 FROM user_wallpapers x WHERE x.wallpaper_id = w.id AND (x.score IS NOT NULL OR x.banned = 1))";
+        }
 
         const res = await env.DB.prepare(
-          `SELECT * FROM wallpapers ${where} ORDER BY COALESCE(score, 0) DESC, last_shown_at DESC, id DESC LIMIT ? OFFSET ?`
-        ).bind(limit, offset).all<WallpaperRow>();
+          `SELECT
+             w.id, w.r2_key, w.category, w.orig_w, w.orig_h, w.enh_w, w.enh_h, w.aspect, w.frame_mode,
+             uw.score AS score,
+             COALESCE(uw.banned, 0) AS banned,
+             uw.last_shown_at AS last_shown_at,
+             COALESCE(uw.shown_count, 0) AS shown_count,
+             COALESCE(uw.updated_at, w.updated_at) AS updated_at
+           FROM wallpapers w
+           LEFT JOIN user_wallpapers uw ON uw.wallpaper_id = w.id AND uw.user_id = ?
+           ${where}
+           ORDER BY COALESCE(uw.score, 0) DESC, uw.last_shown_at DESC, w.id DESC
+           LIMIT ? OFFSET ?`,
+        )
+          .bind(user.id, limit, offset)
+          .all<WallpaperRow>();
+
+        const ratingsMap = await fetchRatingsByWallpaper(
+          env.DB,
+          res.results.map((r) => r.id),
+        );
 
         return json({
+          user: user.id,
+          display_name: user.displayName,
           filter,
           limit,
           offset,
-          items: res.results.map(withImageUrl),
+          items: res.results.map((r) => withImageUrl(r, user, ratingsMap.get(r.id) ?? [])),
         });
       }
 
@@ -211,9 +397,9 @@ export default {
         if (!id || id.includes("..") || id.includes("/")) {
           return json({ error: "invalid_id" }, 400);
         }
-        const row = await env.DB.prepare(
-          `SELECT r2_key FROM wallpapers WHERE id = ?`
-        ).bind(id).first<{ r2_key: string }>();
+        const row = await env.DB.prepare(`SELECT r2_key FROM wallpapers WHERE id = ?`)
+          .bind(id)
+          .first<{ r2_key: string }>();
         if (!row) return json({ error: "not_found" }, 404);
 
         const obj = await env.IMAGES.get(row.r2_key);

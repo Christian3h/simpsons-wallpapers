@@ -55,7 +55,7 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#EEF1F6"))
         })
         titleCol.addView(TextView(this).apply {
-            text = "Marco paramétrico · v0.2.1"
+            text = "Marco paramétrico · v0.3.0"
             textSize = 12.5f
             setTextColor(Color.parseColor("#FACC15"))
         })
@@ -90,6 +90,20 @@ class MainActivity : Activity() {
         }
 
         configCard.addView(sectionTitle("Ajustes"))
+
+        configCard.addView(fieldLabel("Tu nombre (votos y vetos separados por persona)"))
+        val userInput = EditText(this).apply {
+            hint = "Ej: Christian"
+            setText(Prefs.userName(this@MainActivity))
+            setTextColor(Color.parseColor("#EEF1F6"))
+            setHintTextColor(Color.parseColor("#647087"))
+            textSize = 14f
+            isSingleLine = true
+            background = roundBox("#1B202B", "#2E374B", 12f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = matchWrap(bottom = 14)
+        }
+        configCard.addView(userInput)
 
         configCard.addView(fieldLabel("URL del Worker de Cloudflare"))
         val apiInput = EditText(this).apply {
@@ -154,11 +168,13 @@ class MainActivity : Activity() {
             bottomMarginDp = 10
         ) {
             val url = apiInput.text.toString().trim().trimEnd('/')
+            val name = userInput.text.toString().trim()
             val raw = ivInput.text.toString().toIntOrNull() ?: 1800
             val clamped = if (raw == 0) 0 else raw.coerceAtLeast(5)
             val style = styles[spinner.selectedItemPosition]
             val saveAction = {
                 Prefs.setApiUrl(this@MainActivity, url)
+                Prefs.setUserName(this@MainActivity, name)
                 Prefs.setIntervalSecs(this@MainActivity, clamped)
                 Prefs.setFrameStyle(this@MainActivity, style)
                 sendBroadcast(Intent(SimpsonsWallpaperService.ACTION_REDRAW).setPackage(packageName))
@@ -185,7 +201,9 @@ class MainActivity : Activity() {
             bottomMarginDp = 10
         ) {
             val url = apiInput.text.toString().trim().trimEnd('/')
+            val name = userInput.text.toString().trim()
             if (url.isNotEmpty()) Prefs.setApiUrl(this@MainActivity, url)
+            Prefs.setUserName(this@MainActivity, name)
             startActivity(Intent(this@MainActivity, SwipeActivity::class.java))
         })
 
@@ -196,7 +214,9 @@ class MainActivity : Activity() {
             bottomMarginDp = 0
         ) {
             val url = apiInput.text.toString().trim().trimEnd('/')
+            val name = userInput.text.toString().trim()
             if (url.isNotEmpty()) Prefs.setApiUrl(this@MainActivity, url)
+            Prefs.setUserName(this@MainActivity, name)
             val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(
                     WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -243,16 +263,17 @@ class MainActivity : Activity() {
 
     private fun refreshStats() {
         val base = Prefs.apiUrl(this)
+        val user = Prefs.userName(this)
         if (base.isBlank()) {
             statsView.text = "Configurá la URL del Worker para sincronizar con D1"
             return
         }
         statsView.text = "Conectando con Cloudflare..."
         io.execute {
-            val s = ApiClient.fetchStats(base)
+            val s = ApiClient.fetchStats(base, user)
             runOnUiThread {
                 statsView.text = if (s != null) {
-                    "${s.total} fondos · ${s.rated} votados · ${s.banned} vetados"
+                    "${s.displayName} · ${s.total} fondos · ${s.rated} votados · ${s.banned} vetados"
                 } else {
                     "Sin conexión con el servidor (revisá la URL)"
                 }

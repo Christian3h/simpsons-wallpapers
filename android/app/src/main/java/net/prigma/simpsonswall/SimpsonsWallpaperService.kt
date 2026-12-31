@@ -98,9 +98,10 @@ class SimpsonsWallpaperService : WallpaperService() {
         private fun loadNextAndDraw() {
             val ctx = this@SimpsonsWallpaperService
             val base = Prefs.apiUrl(ctx)
+            val user = Prefs.userName(ctx)
             if (base.isBlank()) return
             io.execute {
-                val item = ApiClient.fetchNext(base) ?: return@execute
+                val item = ApiClient.fetchNext(base, user) ?: return@execute
                 val bmp = ApiClient.downloadCached(ctx, item) ?: return@execute
                 Prefs.setCurrent(ctx, item.id, item.score)
                 currentArt = bmp

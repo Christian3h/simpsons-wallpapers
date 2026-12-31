@@ -7,37 +7,68 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+
+data class WallpaperRating(
+    val userId: String,
+    val displayName: String,
+    val score: Int?,
+    val banned: Boolean
+)
 
 data class WallpaperItem(
     val id: String,
     val imageUrl: String,
     val score: Int?,
     val width: Int,
-    val height: Int
+    val height: Int,
+    val ratings: List<WallpaperRating> = emptyList()
 )
 
 data class ApiStats(
     val total: Int,
     val rated: Int,
-    val banned: Int
+    val banned: Int,
+    val displayName: String
 )
 
 object ApiClient {
-    fun fetchNext(baseUrl: String): WallpaperItem? {
+    private fun userQuery(user: String): String {
+        val clean = user.trim()
+        return if (clean.isEmpty()) "" else "?user=${URLEncoder.encode(clean, "UTF-8")}"
+    }
+
+    fun fetchNext(baseUrl: String, user: String): WallpaperItem? {
         if (baseUrl.isBlank()) return null
-        val conn = (URL("$baseUrl/api/next").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("$baseUrl/api/next${userQuery(user)}").openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
         }
         return conn.use {
             if (it.responseCode != 200) return@use null
             val json = JSONObject(it.inputStream.bufferedReader().readText())
+            val ratings = mutableListOf<WallpaperRating>()
+            val arr = json.optJSONArray("ratings")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val r = arr.getJSONObject(i)
+                    ratings.add(
+                        WallpaperRating(
+                            userId = r.optString("user_id", ""),
+                            displayName = r.optString("display_name", ""),
+                            score = if (r.isNull("score")) null else r.optInt("score"),
+                            banned = r.optBoolean("banned", false)
+                        )
+                    )
+                }
+            }
             WallpaperItem(
                 id = json.getString("id"),
                 imageUrl = baseUrl + json.getString("image_url"),
                 score = if (json.isNull("score")) null else json.getInt("score"),
                 width = json.optInt("enh_w", 0),
-                height = json.optInt("enh_h", 0)
+                height = json.optInt("enh_h", 0),
+                ratings = ratings
             )
         }
     }
@@ -58,10 +89,10 @@ object ApiClient {
         return if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }
 
-    fun fetchStats(baseUrl: String): ApiStats? {
+    fun fetchStats(baseUrl: String, user: String): ApiStats? {
         if (baseUrl.isBlank()) return null
         return try {
-            val conn = (URL("$baseUrl/api/stats").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("$baseUrl/api/stats${userQuery(user)}").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 6000
             }
@@ -71,7 +102,8 @@ object ApiClient {
                 ApiStats(
                     total = json.optInt("total", 0),
                     rated = json.optInt("rated", 0),
-                    banned = json.optInt("banned", 0)
+                    banned = json.optInt("banned", 0),
+                    displayName = json.optString("display_name", "General")
                 )
             }
         } catch (_: Exception) {
@@ -79,14 +111,18 @@ object ApiClient {
         }
     }
 
-    fun rate(baseUrl: String, id: String, score: Int?): Boolean {
+    fun rate(baseUrl: String, id: String, score: Int?, user: String): Boolean {
         val body = JSONObject().put("id", id)
         if (score == null) body.put("score", JSONObject.NULL) else body.put("score", score)
+        if (user.isNotBlank()) body.put("user", user.trim())
         return postJson(baseUrl, "/api/rate", body)
     }
 
-    fun ban(baseUrl: String, id: String, banned: Boolean): Boolean =
-        postJson(baseUrl, "/api/ban", JSONObject().put("id", id).put("banned", banned))
+    fun ban(baseUrl: String, id: String, banned: Boolean, user: String): Boolean {
+        val body = JSONObject().put("id", id).put("banned", banned)
+        if (user.isNotBlank()) body.put("user", user.trim())
+        return postJson(baseUrl, "/api/ban", body)
+    }
 
     private fun postJson(baseUrl: String, path: String, body: JSONObject): Boolean {
         if (baseUrl.isBlank()) return false

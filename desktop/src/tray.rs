@@ -210,17 +210,66 @@ fn prompt_custom_seconds(current: u64) -> Option<u64> {
     }
 }
 
-fn status_text(store: &Store, interval_secs: u64) -> String {
+fn prompt_user_name(current: &str) -> Option<String> {
+    let escaped = current.replace('"', "").replace('\'', "");
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "text returned of (display dialog \"Tu nombre (separa tus votos y vetos en la nube):\" default answer \"{escaped}\" with title \"Simpsons Wallpapers\")"
+        );
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().chars().take(40).collect::<String>();
+        return Some(s);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let ps = format!(
+            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::InputBox('Tu nombre (separa tus votos y vetos en la nube):','Simpsons Wallpapers','{escaped}')"
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().chars().take(40).collect::<String>();
+        return Some(s);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = escaped;
+        None
+    }
+}
+
+fn user_menu_label(user: &str) -> String {
+    if user.is_empty() {
+        "Perfil: Sin nombre (definir)...".into()
+    } else {
+        format!("Perfil: {user} (cambiar)...")
+    }
+}
+
+fn status_text(store: &Store, interval_secs: u64, user: &str) -> String {
     let stats = store.stats().ok();
     let cur = store.current_id().ok().flatten().and_then(|id| store.get(&id).ok().flatten());
     let iv = fmt_interval(interval_secs);
+    let prefix = if user.is_empty() { String::new() } else { format!("{user} · ") };
     match (cur, stats) {
         (Some(w), Some(s)) => {
             let sc = w.score.map(|x| format!("{x}★")).unwrap_or_else(|| "Sin votar".into());
-            format!("{} · {} · {}/{} ({} vet.)", sc, iv, s.rated, s.total, s.banned)
+            format!("{prefix}{} · {} · {}/{} ({} vet.)", sc, iv, s.rated, s.total, s.banned)
         }
-        (_, Some(s)) => format!("{} · {} fondos · {} vet.", iv, s.total, s.banned),
-        _ => format!("Simpsons Wallpapers ({iv})"),
+        (_, Some(s)) => format!("{prefix}{} · {} fondos · {} vet.", iv, s.total, s.banned),
+        _ => format!("{prefix}Simpsons Wallpapers ({iv})"),
     }
 }
 
@@ -250,8 +299,15 @@ pub fn run_tray(
         }
     }
 
+    let mut user_name = store
+        .get_meta("user_name")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+
     let menu = Menu::new();
-    let mi_status = MenuItem::with_id("status", status_text(&store, interval_secs), false, None);
+    let mi_status = MenuItem::with_id("status", status_text(&store, interval_secs, &user_name), false, None);
+    let mi_profile = MenuItem::with_id("profile", user_menu_label(&user_name), true, None);
     let mi_next = MenuItem::with_id("next", "Siguiente fondo →", true, None);
     let mi_ban = MenuItem::with_id("ban", "No volver a mostrar (vetar)", true, None);
 
@@ -303,6 +359,7 @@ pub fn run_tray(
     let mi_quit = MenuItem::with_id("quit", "Salir", true, None);
 
     menu.append(&mi_status)?;
+    menu.append(&mi_profile)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&mi_next)?;
     menu.append(&rate_sub)?;
@@ -323,8 +380,9 @@ pub fn run_tray(
         .with_icon(icon)
         .build()?;
 
-    let refresh_checks = move |store: &Store, opts: &FrameOptions, iv_secs: u64| {
-        mi_status.set_text(status_text(store, iv_secs));
+    let refresh_checks = move |store: &Store, opts: &FrameOptions, iv_secs: u64, user: &str| {
+        mi_status.set_text(status_text(store, iv_secs, user));
+        mi_profile.set_text(user_menu_label(user));
         let cur_score = store
             .current_id()
             .ok()
@@ -365,7 +423,7 @@ pub fn run_tray(
         None
     };
 
-    refresh_checks(&store, &opts, interval_secs);
+    refresh_checks(&store, &opts, interval_secs, &user_name);
     let menu_rx = MenuEvent::receiver();
 
     event_loop.run(move |event, _, control_flow| {
@@ -383,13 +441,20 @@ pub fn run_tray(
                     Err(e) => eprintln!("[error] failed to pick next wallpaper: {e}"),
                 }
                 next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
-                refresh_checks(&store, &opts, interval_secs);
+                refresh_checks(&store, &opts, interval_secs, &user_name);
             }
         }
 
         while let Ok(ev) = menu_rx.try_recv() {
             let id = ev.id.0.as_str();
             match id {
+                "profile" => {
+                    if let Some(name) = prompt_user_name(&user_name) {
+                        user_name = name.trim().to_string();
+                        let _ = store.set_meta("user_name", &user_name);
+                        refresh_checks(&store, &opts, interval_secs, &user_name);
+                    }
+                }
                 "next" => {
                     match store.pick_next(30, None) {
                         Ok(next) => {
@@ -402,14 +467,18 @@ pub fn run_tray(
                     if interval_secs > 0 {
                         next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
                     }
-                    refresh_checks(&store, &opts, interval_secs);
+                    refresh_checks(&store, &opts, interval_secs, &user_name);
                 }
                 "ban" => {
                     if let Ok(Some(cur)) = store.current_id() {
                         if let Err(e) = store.set_banned(&cur, true) {
                             eprintln!("[error] failed to ban {cur}: {e}");
                         }
-                        sync_post(api_url.as_deref(), "/api/ban", json!({ "id": cur, "banned": true }));
+                        let mut body = json!({ "id": cur, "banned": true });
+                        if !user_name.is_empty() {
+                            body["user"] = json!(user_name);
+                        }
+                        sync_post(api_url.as_deref(), "/api/ban", body);
                         match store.pick_next(30, None) {
                             Ok(next) => {
                                 if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
@@ -421,7 +490,7 @@ pub fn run_tray(
                         if interval_secs > 0 {
                             next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
                         }
-                        refresh_checks(&store, &opts, interval_secs);
+                        refresh_checks(&store, &opts, interval_secs, &user_name);
                     }
                 }
                 "lockscreen" => {
@@ -453,7 +522,7 @@ pub fn run_tray(
                             } else {
                                 None
                             };
-                            refresh_checks(&store, &opts, interval_secs);
+                            refresh_checks(&store, &opts, interval_secs, &user_name);
                         }
                     }
                 }
@@ -461,8 +530,12 @@ pub fn run_tray(
                     if let Ok(score) = s[5..].parse::<i64>() {
                         if let Ok(Some(cur)) = store.current_id() {
                             let _ = store.set_score(&cur, Some(score));
-                            sync_post(api_url.as_deref(), "/api/rate", json!({ "id": cur, "score": score }));
-                            refresh_checks(&store, &opts, interval_secs);
+                            let mut body = json!({ "id": cur, "score": score });
+                            if !user_name.is_empty() {
+                                body["user"] = json!(user_name);
+                            }
+                            sync_post(api_url.as_deref(), "/api/rate", body);
+                            refresh_checks(&store, &opts, interval_secs, &user_name);
                         }
                     }
                 }
@@ -476,7 +549,7 @@ pub fn run_tray(
                                 eprintln!("[error] failed to restyle {cur}: {e}");
                             }
                         }
-                        refresh_checks(&store, &opts, interval_secs);
+                        refresh_checks(&store, &opts, interval_secs, &user_name);
                     }
                 }
                 s if s.starts_with("rot_") => {
@@ -490,7 +563,7 @@ pub fn run_tray(
                             } else {
                                 None
                             };
-                            refresh_checks(&store, &opts, interval_secs);
+                            refresh_checks(&store, &opts, interval_secs, &user_name);
                         }
                     }
                 }

@@ -5,6 +5,7 @@ import android.content.Context
 object Prefs {
     private const val NAME = "simpsons_wall_prefs"
     private const val KEY_API_URL = "api_url"
+    private const val KEY_USER_NAME = "user_name"
     private const val KEY_INTERVAL = "interval_secs"
     private const val KEY_STYLE = "frame_style"
     private const val KEY_CURRENT_ID = "current_id"
@@ -19,6 +20,18 @@ object Prefs {
     fun setApiUrl(ctx: Context, url: String) {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_API_URL, url.trim().trimEnd('/')).apply()
+    }
+
+    fun userName(ctx: Context): String =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getString(KEY_USER_NAME, "")
+            ?.trim()
+            ?: ""
+
+    fun setUserName(ctx: Context, name: String) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_USER_NAME, name.trim().replace(Regex("\\s+"), " ").take(40))
+            .apply()
     }
 
     fun intervalSecs(ctx: Context): Int =

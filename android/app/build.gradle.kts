@@ -13,8 +13,8 @@ android {
         applicationId = "net.prigma.simpsonswall"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
         val defaultApi = System.getenv("DEFAULT_API_URL") ?: ""
         buildConfigField("String", "DEFAULT_API_URL", "\"$defaultApi\"")
     }
