@@ -59,7 +59,7 @@ fn sync_post(api_url: Option<&str>, path: &str, body: serde_json::Value) {
     }
 }
 
-fn apply_id(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions) -> Result<()> {
+fn apply_id_disk(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions) -> Result<()> {
     let w = match store.get(id)? {
         Some(w) => w,
         None => return Ok(()),
@@ -68,16 +68,60 @@ fn apply_id(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions) -> R
     let cache_dir = crate::store::default_output_path().parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&cache_dir)?;
 
-    // Alternate strictly between 2 fixed JPEG slots to avoid bookmark/cache churn
-    let prev_slot = store.get_meta("active_slot")?.unwrap_or_default();
-    let next_slot = if prev_slot == "a" { "b" } else { "a" };
-    let out = cache_dir.join(format!("slot_{next_slot}.jpg"));
+    let seq = store
+        .get_meta("render_seq")?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let out = cache_dir.join(format!("wall_{seq}_{}.jpg", w.id));
 
     render_framed(&src, &out, opts)?;
     wallpaper::set_wallpaper(&out)?;
     store.mark_shown(&w.id)?;
-    store.set_meta("active_slot", next_slot)?;
+    store.set_meta("render_seq", &seq.to_string())?;
+
+    if let Ok(rd) = std::fs::read_dir(&cache_dir) {
+        let prev_name = format!("wall_{}_", seq.saturating_sub(1));
+        for e in rd.filter_map(Result::ok) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if (name.starts_with("wall_") || name.starts_with("slot_"))
+                && e.path() != out
+                && !name.starts_with(&prev_name)
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn apply_id(
+    store: &Store,
+    library: &PathBuf,
+    id: &str,
+    opts: FrameOptions,
+    layer: &mut wallpaper::DesktopLayer,
+) -> Result<()> {
+    let w = match store.get(id)? {
+        Some(w) => w,
+        None => return Ok(()),
+    };
+    let src = library.join(&w.rel_file);
+    layer.apply_artwork(&src, opts)?;
+    store.mark_shown(&w.id)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_id(
+    store: &Store,
+    library: &PathBuf,
+    id: &str,
+    opts: FrameOptions,
+    _layer: &mut (),
+) -> Result<()> {
+    apply_id_disk(store, library, id, opts)
 }
 
 fn confirm_fast_interval(secs: u64) -> bool {
@@ -254,6 +298,8 @@ pub fn run_tray(
     rot_sub.append(&mi_rot_custom)?;
 
     let mi_open_lib = MenuItem::with_id("open_lib", "Abrir carpeta de fondos", true, None);
+    #[cfg(target_os = "macos")]
+    let mi_lockscreen = MenuItem::with_id("lockscreen", "Fijar actual en pantalla de bloqueo", true, None);
     let mi_quit = MenuItem::with_id("quit", "Salir", true, None);
 
     menu.append(&mi_status)?;
@@ -265,6 +311,8 @@ pub fn run_tray(
     menu.append(&style_sub)?;
     menu.append(&rot_sub)?;
     menu.append(&mi_open_lib)?;
+    #[cfg(target_os = "macos")]
+    menu.append(&mi_lockscreen)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&mi_quit)?;
 
@@ -295,6 +343,22 @@ pub fn run_tray(
         }
     };
 
+    #[cfg(target_os = "macos")]
+    let mut desktop_layer = wallpaper::DesktopLayer::new();
+    #[cfg(not(target_os = "macos"))]
+    let mut desktop_layer = ();
+
+    let initial_id = store
+        .current_id()
+        .ok()
+        .flatten()
+        .or_else(|| store.pick_next(30, None).ok().map(|w| w.id));
+    if let Some(id) = initial_id {
+        if let Err(e) = apply_id(&store, &library, &id, opts, &mut desktop_layer) {
+            eprintln!("[error] failed to apply initial wallpaper {id}: {e}");
+        }
+    }
+
     let mut next_tick = if interval_secs > 0 {
         Some(Instant::now() + Duration::from_secs(interval_secs))
     } else {
@@ -310,8 +374,13 @@ pub fn run_tray(
 
         if let Some(target) = next_tick {
             if now >= target {
-                if let Ok(next) = store.pick_next(30, None) {
-                    let _ = apply_id(&store, &library, &next.id, opts);
+                match store.pick_next(30, None) {
+                    Ok(next) => {
+                        if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                            eprintln!("[error] failed to apply {}: {e}", next.id);
+                        }
+                    }
+                    Err(e) => eprintln!("[error] failed to pick next wallpaper: {e}"),
                 }
                 next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
                 refresh_checks(&store, &opts, interval_secs);
@@ -322,8 +391,13 @@ pub fn run_tray(
             let id = ev.id.0.as_str();
             match id {
                 "next" => {
-                    if let Ok(next) = store.pick_next(30, None) {
-                        let _ = apply_id(&store, &library, &next.id, opts);
+                    match store.pick_next(30, None) {
+                        Ok(next) => {
+                            if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                                eprintln!("[error] failed to apply {}: {e}", next.id);
+                            }
+                        }
+                        Err(e) => eprintln!("[error] failed to pick next wallpaper: {e}"),
                     }
                     if interval_secs > 0 {
                         next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
@@ -332,15 +406,29 @@ pub fn run_tray(
                 }
                 "ban" => {
                     if let Ok(Some(cur)) = store.current_id() {
-                        let _ = store.set_banned(&cur, true);
+                        if let Err(e) = store.set_banned(&cur, true) {
+                            eprintln!("[error] failed to ban {cur}: {e}");
+                        }
                         sync_post(api_url.as_deref(), "/api/ban", json!({ "id": cur, "banned": true }));
-                        if let Ok(next) = store.pick_next(30, None) {
-                            let _ = apply_id(&store, &library, &next.id, opts);
+                        match store.pick_next(30, None) {
+                            Ok(next) => {
+                                if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                                    eprintln!("[error] failed to apply {}: {e}", next.id);
+                                }
+                            }
+                            Err(e) => eprintln!("[error] failed to pick next wallpaper: {e}"),
                         }
                         if interval_secs > 0 {
                             next_tick = Some(Instant::now() + Duration::from_secs(interval_secs));
                         }
                         refresh_checks(&store, &opts, interval_secs);
+                    }
+                }
+                "lockscreen" => {
+                    if let Ok(Some(cur)) = store.current_id() {
+                        if let Err(e) = apply_id_disk(&store, &library, &cur, opts) {
+                            eprintln!("[error] failed to set lock screen wallpaper {cur}: {e}");
+                        }
                     }
                 }
                 "open_lib" => {
@@ -350,6 +438,8 @@ pub fn run_tray(
                     let _ = std::process::Command::new("explorer").arg(&library).spawn();
                 }
                 "quit" => {
+                    #[cfg(target_os = "macos")]
+                    desktop_layer.close_all();
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
@@ -382,7 +472,9 @@ pub fn run_tray(
                         opts.style = st;
                         let _ = store.set_meta("frame_style", st_name);
                         if let Ok(Some(cur)) = store.current_id() {
-                            let _ = apply_id(&store, &library, &cur, opts);
+                            if let Err(e) = apply_id(&store, &library, &cur, opts, &mut desktop_layer) {
+                                eprintln!("[error] failed to restyle {cur}: {e}");
+                            }
                         }
                         refresh_checks(&store, &opts, interval_secs);
                     }

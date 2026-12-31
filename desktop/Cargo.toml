@@ -19,5 +19,26 @@ ureq = { version = "3.0", features = ["json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", features = ["NSWorkspace", "NSScreen"] }
-objc2-foundation = { version = "0.3.2", features = ["NSURL", "NSDictionary", "NSString", "NSArray", "NSError"] }
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSWorkspace",
+    "NSScreen",
+    "NSWindow",
+    "NSView",
+    "NSControl",
+    "NSCell",
+    "NSImage",
+    "NSImageRep",
+    "NSImageView",
+    "NSImageCell",
+    "NSBitmapImageRep",
+    "NSGraphics",
+    "NSResponder",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSURL",
+    "NSDictionary",
+    "NSString",
+    "NSArray",
+    "NSError",
+    "NSGeometry",
+] }

@@ -20,8 +20,8 @@ struct Cli {
     db: PathBuf,
     #[arg(long, default_value = "classic", help = "classic | minimal | dark | none")]
     style: String,
-    #[arg(long, default_value = "2560x1664", help = "Target screen resolution WxH")]
-    size: String,
+    #[arg(long, help = "Target screen resolution WxH (auto-detected if omitted)")]
+    size: Option<String>,
     #[arg(long, default_value_t = 73.0, help = "Frame zoom percentage (45..90)")]
     scale: f32,
     #[arg(long, default_value_t = -1.1, help = "Frame tilt in degrees (e.g. 0, -1.1, 1.5)")]
@@ -105,15 +105,31 @@ fn apply_wallpaper(
     let cache_dir = default_output_path().parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&cache_dir)?;
 
-    // Alternate strictly between 2 fixed JPEG slots to avoid creating endless bookmarks
-    let prev_slot = store.get_meta("active_slot")?.unwrap_or_default();
-    let next_slot = if prev_slot == "a" { "b" } else { "a" };
-    let out = cache_dir.join(format!("slot_{next_slot}.jpg"));
+    // Use a fresh filename per render so macOS never shows a stale cached bitmap, cleaning older files
+    let seq = store
+        .get_meta("render_seq")?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let out = cache_dir.join(format!("wall_{seq}_{}.jpg", w.id));
 
     render_framed(&src, &out, opts)?;
     wallpaper::set_wallpaper(&out)?;
     store.mark_shown(&w.id)?;
-    store.set_meta("active_slot", next_slot)?;
+    store.set_meta("render_seq", &seq.to_string())?;
+
+    if let Ok(rd) = std::fs::read_dir(&cache_dir) {
+        let prev_name = format!("wall_{}_", seq.saturating_sub(1));
+        for e in rd.filter_map(Result::ok) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if (name.starts_with("wall_") || name.starts_with("slot_"))
+                && e.path() != out
+                && !name.starts_with(&prev_name)
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 
     println!(
         "Applied {} ({}×{}, score: {}, shown: {}x) -> {}",
@@ -129,7 +145,10 @@ fn apply_wallpaper(
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let (width, height) = parse_size(&cli.size)?;
+    let (width, height) = match cli.size.as_deref() {
+        Some(s) => parse_size(s)?,
+        None => wallpaper::primary_screen_size().unwrap_or((2560, 1664)),
+    };
     let style = FrameStyle::parse(&cli.style)?;
     let opts = FrameOptions {
         width,

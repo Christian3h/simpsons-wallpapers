@@ -155,6 +155,12 @@ fn save_pixmap(pixmap: &Pixmap, out_path: &Path) -> Result<()> {
 pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Result<()> {
     let src: DynamicImage = image::open(art_path)
         .with_context(|| format!("failed to open artwork {}", art_path.display()))?;
+    let pixmap = render_framed_pixmap(&src, opts)?;
+    save_pixmap(&pixmap, out_path)?;
+    Ok(())
+}
+
+pub fn render_framed_pixmap(src: &DynamicImage, opts: FrameOptions) -> Result<Pixmap> {
     let w = opts.width as f32;
     let h = opts.height as f32;
     let (src_w, src_h) = (src.width() as f32, src.height() as f32);
@@ -189,8 +195,7 @@ pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Re
             Transform::identity(),
             None,
         );
-        save_pixmap(&pixmap, out_path)?;
-        return Ok(());
+        return Ok(pixmap);
     }
 
     let is_dark = opts.style == FrameStyle::Dark;
@@ -457,6 +462,5 @@ pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Re
         }
     }
 
-    save_pixmap(&pixmap, out_path)?;
-    Ok(())
+    Ok(pixmap)
 }
