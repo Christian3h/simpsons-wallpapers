@@ -4,7 +4,7 @@ use crate::wallpaper;
 use anyhow::Result;
 use serde_json::json;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tao::event::StartCause;
 use tao::event_loop::{ControlFlow, EventLoop};
 use tiny_skia::{Color, FillRule, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
@@ -67,19 +67,47 @@ fn apply_id(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions) -> R
     let src = library.join(&w.rel_file);
     let cache_dir = crate::store::default_output_path().parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&cache_dir)?;
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let out = cache_dir.join(format!("current_{ts}.png"));
+
+    // Alternate strictly between 2 fixed JPEG slots to avoid bookmark/cache churn
+    let prev_slot = store.get_meta("active_slot")?.unwrap_or_default();
+    let next_slot = if prev_slot == "a" { "b" } else { "a" };
+    let out = cache_dir.join(format!("slot_{next_slot}.jpg"));
+
     render_framed(&src, &out, opts)?;
     wallpaper::set_wallpaper(&out)?;
     store.mark_shown(&w.id)?;
-    if let Ok(rd) = std::fs::read_dir(&cache_dir) {
-        for e in rd.filter_map(Result::ok) {
-            if e.file_name().to_string_lossy().starts_with("current_") && e.path() != out {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
+    store.set_meta("active_slot", next_slot)?;
     Ok(())
+}
+
+fn confirm_fast_interval(secs: u64) -> bool {
+    if secs == 0 || secs >= 30 {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "button returned of (display dialog \"Cambiar de fondo cada {secs} segundos consume más CPU y batería en macOS.\\n\\nPara un consumo imperceptible se recomienda 60 segundos o más. ¿Querés usarlo igual?\" buttons {{\"Cancelar\", \"Usar igual\"}} default button \"Cancelar\" with icon caution with title \"Simpsons Wallpapers\")"
+        );
+        let out = std::process::Command::new("osascript").arg("-e").arg(script).output();
+        return out
+            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "Usar igual")
+            .unwrap_or(false);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $r = [System.Windows.Forms.MessageBox]::Show('Cambiar cada {secs}s consume mas CPU/bateria. Para consumo imperceptible se recomienda >= 60s. Usar igual?','Simpsons Wallpapers','YesNo','Warning'); if ($r -eq 'Yes') {{ 'YES' }}"
+        );
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).output();
+        return out
+            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "YES")
+            .unwrap_or(false);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        true
+    }
 }
 
 fn fmt_interval(secs: u64) -> String {
@@ -327,14 +355,16 @@ pub fn run_tray(
                 }
                 "rot_custom" => {
                     if let Some(secs) = prompt_custom_seconds(interval_secs) {
-                        interval_secs = secs;
-                        let _ = store.set_meta("interval_secs", &secs.to_string());
-                        next_tick = if secs > 0 {
-                            Some(Instant::now() + Duration::from_secs(secs))
-                        } else {
-                            None
-                        };
-                        refresh_checks(&store, &opts, interval_secs);
+                        if confirm_fast_interval(secs) {
+                            interval_secs = secs;
+                            let _ = store.set_meta("interval_secs", &secs.to_string());
+                            next_tick = if secs > 0 {
+                                Some(Instant::now() + Duration::from_secs(secs))
+                            } else {
+                                None
+                            };
+                            refresh_checks(&store, &opts, interval_secs);
+                        }
                     }
                 }
                 s if s.starts_with("rate_") => {
@@ -360,14 +390,16 @@ pub fn run_tray(
                 s if s.starts_with("rot_") => {
                     if let Ok(raw) = s[4..].parse::<u64>() {
                         let secs = if raw == 0 { 0 } else { raw.max(5) };
-                        interval_secs = secs;
-                        let _ = store.set_meta("interval_secs", &secs.to_string());
-                        next_tick = if secs > 0 {
-                            Some(Instant::now() + Duration::from_secs(secs))
-                        } else {
-                            None
-                        };
-                        refresh_checks(&store, &opts, interval_secs);
+                        if confirm_fast_interval(secs) {
+                            interval_secs = secs;
+                            let _ = store.set_meta("interval_secs", &secs.to_string());
+                            next_tick = if secs > 0 {
+                                Some(Instant::now() + Duration::from_secs(secs))
+                            } else {
+                                None
+                            };
+                            refresh_checks(&store, &opts, interval_secs);
+                        }
                     }
                 }
                 _ => {}
@@ -375,8 +407,8 @@ pub fn run_tray(
         }
 
         let wake = match next_tick {
-            Some(t) => t.min(Instant::now() + Duration::from_millis(120)),
-            None => Instant::now() + Duration::from_millis(120),
+            Some(t) => t.min(Instant::now() + Duration::from_millis(250)),
+            None => Instant::now() + Duration::from_millis(250),
         };
         if matches!(event, tao::event::Event::NewEvents(StartCause::Init)) {
             *control_flow = ControlFlow::WaitUntil(wake);

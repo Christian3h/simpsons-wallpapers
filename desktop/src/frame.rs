@@ -124,6 +124,34 @@ fn draw_couch_path(cx: f32, left_x: f32, right_x: f32, top_y: f32, h: f32, arch_
     pb.finish()
 }
 
+fn save_pixmap(pixmap: &Pixmap, out_path: &Path) -> Result<()> {
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let ext = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    if ext == "jpg" || ext == "jpeg" {
+        let w = pixmap.width();
+        let h = pixmap.height();
+        let mut rgb_buf = Vec::with_capacity((w * h * 3) as usize);
+        for px in pixmap.data().chunks_exact(4) {
+            // Un-premultiply RGBA -> RGB (background is always opaque)
+            rgb_buf.push(px[0]);
+            rgb_buf.push(px[1]);
+            rgb_buf.push(px[2]);
+        }
+        let mut file = std::fs::File::create(out_path)?;
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 92);
+        enc.encode(&rgb_buf, w, h, image::ExtendedColorType::Rgb8)?;
+        return Ok(());
+    }
+    pixmap.save_png(out_path)?;
+    Ok(())
+}
+
 pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Result<()> {
     let src: DynamicImage = image::open(art_path)
         .with_context(|| format!("failed to open artwork {}", art_path.display()))?;
@@ -161,10 +189,7 @@ pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Re
             Transform::identity(),
             None,
         );
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        pixmap.save_png(out_path)?;
+        save_pixmap(&pixmap, out_path)?;
         return Ok(());
     }
 
@@ -432,9 +457,6 @@ pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Re
         }
     }
 
-    if let Some(parent) = out_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    pixmap.save_png(out_path)?;
+    save_pixmap(&pixmap, out_path)?;
     Ok(())
 }

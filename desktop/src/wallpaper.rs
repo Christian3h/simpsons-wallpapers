@@ -3,10 +3,33 @@ use std::path::Path;
 
 #[cfg(target_os = "macos")]
 pub fn set_wallpaper(path: &Path) -> Result<()> {
+    use objc2_app_kit::{NSScreen, NSWorkspace};
+    use objc2_foundation::{NSDictionary, NSString, NSURL};
+
     let abs = std::fs::canonicalize(path)?;
-    let p_str = abs.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let path_str = NSString::from_str(&abs.to_string_lossy());
+    let url = NSURL::fileURLWithPath(&path_str);
+    let ws = NSWorkspace::sharedWorkspace();
+    let options = NSDictionary::new();
+
+    // Native Cocoa call on every connected screen (avoids spawning osascript / System Events)
+    let mtm = objc2::MainThreadMarker::new();
+    if let Some(mtm) = mtm {
+        let screens = NSScreen::screens(mtm);
+        for screen in screens.iter() {
+            // SAFETY: url, screen, and options are valid Objective-C objects on the main thread.
+            unsafe {
+                ws.setDesktopImageURL_forScreen_options_error(&url, &screen, &options)
+            }
+            .map_err(|e| anyhow::anyhow!("NSWorkspace failed to set wallpaper: {e:?}"))?;
+        }
+        return Ok(());
+    }
+
+    // Fallback when invoked off the main thread (CLI paths)
     let script = format!(
-        "tell application \"System Events\" to set picture of every desktop to POSIX file \"{p_str}\""
+        "tell application \"System Events\" to set picture of every desktop to POSIX file \"{}\"",
+        abs.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
     );
     let status = std::process::Command::new("osascript")
         .arg("-e")

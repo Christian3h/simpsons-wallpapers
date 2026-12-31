@@ -63,13 +63,28 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#FACC15"))
             setTextColor(Color.parseColor("#111318"))
             setOnClickListener {
-                Prefs.setApiUrl(this@MainActivity, apiInput.text.toString())
+                val url = apiInput.text.toString()
                 val raw = ivInput.text.toString().toIntOrNull() ?: 1800
-                Prefs.setIntervalSecs(this@MainActivity, raw)
-                Prefs.setFrameStyle(this@MainActivity, styles[spinner.selectedItemPosition])
-                sendBroadcast(Intent(SimpsonsWallpaperService.ACTION_REDRAW).setPackage(packageName))
-                ControlWidgetProvider.refreshAll(this@MainActivity)
-                Toast.makeText(this@MainActivity, "Guardado", Toast.LENGTH_SHORT).show()
+                val clamped = if (raw == 0) 0 else raw.coerceAtLeast(5)
+                val style = styles[spinner.selectedItemPosition]
+                val saveAction = {
+                    Prefs.setApiUrl(this@MainActivity, url)
+                    Prefs.setIntervalSecs(this@MainActivity, clamped)
+                    Prefs.setFrameStyle(this@MainActivity, style)
+                    sendBroadcast(Intent(SimpsonsWallpaperService.ACTION_REDRAW).setPackage(packageName))
+                    ControlWidgetProvider.refreshAll(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "Guardado", Toast.LENGTH_SHORT).show()
+                }
+                if (clamped in 1..29) {
+                    android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Consumo de batería")
+                        .setMessage("Cambiar de fondo cada $clamped seg consume más CPU y batería mientras la pantalla está encendida. Para un consumo imperceptible se recomienda 60 seg o más. ¿Usar igual?")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Usar igual") { _, _ -> saveAction() }
+                        .show()
+                } else {
+                    saveAction()
+                }
             }
         })
 

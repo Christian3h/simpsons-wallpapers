@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use frame::{render_framed, FrameOptions, FrameStyle};
 use serde_json::json;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use store::{default_db_path, default_library_dir, default_output_path, Store};
 
 #[derive(Parser)]
@@ -102,27 +102,19 @@ fn apply_wallpaper(
         .get(id)?
         .with_context(|| format!("wallpaper '{id}' not found in DB"))?;
     let src = library.join(&w.rel_file);
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    // Alternate filename so macOS System Events always reloads the image cleanly
     let cache_dir = default_output_path().parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&cache_dir)?;
-    let out = cache_dir.join(format!("current_{ts}.png"));
+
+    // Alternate strictly between 2 fixed JPEG slots to avoid creating endless bookmarks
+    let prev_slot = store.get_meta("active_slot")?.unwrap_or_default();
+    let next_slot = if prev_slot == "a" { "b" } else { "a" };
+    let out = cache_dir.join(format!("slot_{next_slot}.jpg"));
+
     render_framed(&src, &out, opts)?;
     wallpaper::set_wallpaper(&out)?;
     store.mark_shown(&w.id)?;
+    store.set_meta("active_slot", next_slot)?;
 
-    // Keep only the latest 2 rendered cache files
-    let mut old: Vec<_> = std::fs::read_dir(&cache_dir)?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("current_") && e.path() != out)
-        .collect();
-    old.sort_by_key(|e| e.file_name());
-    for e in old {
-        let _ = std::fs::remove_file(e.path());
-    }
     println!(
         "Applied {} ({}×{}, score: {}, shown: {}x) -> {}",
         w.id,
@@ -215,6 +207,9 @@ fn main() -> Result<()> {
         }
         Command::Run { seconds, minutes } => {
             let secs = seconds.unwrap_or(minutes * 60).max(5);
+            if secs < 30 {
+                eprintln!("[warning] Intervalo de {secs}s consume más CPU/batería; para consumo imperceptible se recomienda >= 60s.");
+            }
             println!("Starting rotation every {secs}s (Ctrl+C to stop)...");
             loop {
                 let next = store.pick_next(30, None)?;

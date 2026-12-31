@@ -304,5 +304,5 @@ pub fn default_db_path() -> PathBuf {
 pub fn default_output_path() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("simpsons-wall/current.png")
+        .join("simpsons-wall/slot_a.jpg")
 }
