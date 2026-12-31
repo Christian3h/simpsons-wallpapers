@@ -16,6 +16,8 @@ class SimpsonsWallpaperService : WallpaperService() {
     companion object {
         const val ACTION_FORCE_NEXT = "net.prigma.simpsonswall.FORCE_NEXT"
         const val ACTION_REDRAW = "net.prigma.simpsonswall.REDRAW"
+        const val ACTION_SET_ID = "net.prigma.simpsonswall.SET_ID"
+        const val EXTRA_ID = "wallpaper_id"
     }
 
     override fun onCreateEngine(): Engine = SimpsonsEngine()
@@ -45,6 +47,20 @@ class SimpsonsWallpaperService : WallpaperService() {
                         if (visible && secs > 0) handler.postDelayed(tick, secs * 1000L)
                     }
                     ACTION_REDRAW -> drawFrame()
+                    ACTION_SET_ID -> {
+                        val targetId = intent.getStringExtra(EXTRA_ID) ?: return
+                        io.execute {
+                            val file = java.io.File(cacheDir, "wallpapers/$targetId.webp")
+                            val bmp = if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath) else null
+                            if (bmp != null) {
+                                currentArt = bmp
+                                handler.post {
+                                    drawFrame()
+                                    ControlWidgetProvider.refreshAll(this@SimpsonsWallpaperService)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -54,6 +70,7 @@ class SimpsonsWallpaperService : WallpaperService() {
             val filter = IntentFilter().apply {
                 addAction(ACTION_FORCE_NEXT)
                 addAction(ACTION_REDRAW)
+                addAction(ACTION_SET_ID)
             }
             ContextCompat.registerReceiver(
                 this@SimpsonsWallpaperService,

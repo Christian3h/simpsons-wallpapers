@@ -16,6 +16,12 @@ data class WallpaperItem(
     val height: Int
 )
 
+data class ApiStats(
+    val total: Int,
+    val rated: Int,
+    val banned: Int
+)
+
 object ApiClient {
     fun fetchNext(baseUrl: String): WallpaperItem? {
         if (baseUrl.isBlank()) return null
@@ -52,8 +58,32 @@ object ApiClient {
         return if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }
 
-    fun rate(baseUrl: String, id: String, score: Int): Boolean =
-        postJson(baseUrl, "/api/rate", JSONObject().put("id", id).put("score", score))
+    fun fetchStats(baseUrl: String): ApiStats? {
+        if (baseUrl.isBlank()) return null
+        return try {
+            val conn = (URL("$baseUrl/api/stats").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+            }
+            conn.use {
+                if (it.responseCode != 200) return@use null
+                val json = JSONObject(it.inputStream.bufferedReader().readText())
+                ApiStats(
+                    total = json.optInt("total", 0),
+                    rated = json.optInt("rated", 0),
+                    banned = json.optInt("banned", 0)
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun rate(baseUrl: String, id: String, score: Int?): Boolean {
+        val body = JSONObject().put("id", id)
+        if (score == null) body.put("score", JSONObject.NULL) else body.put("score", score)
+        return postJson(baseUrl, "/api/rate", body)
+    }
 
     fun ban(baseUrl: String, id: String, banned: Boolean): Boolean =
         postJson(baseUrl, "/api/ban", JSONObject().put("id", id).put("banned", banned))

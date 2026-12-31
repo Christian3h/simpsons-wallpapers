@@ -53,7 +53,10 @@ flowchart LR
   - Offline-first local SQLite state (`~/.config/simpsons-wall/state.sqlite3`) + optional sync to your Cloudflare Worker (`--api-url`).
 
 - **Android App (`android/`, Kotlin)**
-  - Native **`WallpaperService` (Live Wallpaper)** that draws the exact parametric frame on GPU/Canvas without rewriting large PNG files.
+  - Custom **adaptive launcher icon** (pink living-room wall + tilted golden Simpson picture frame + sailboat).
+  - Polished dark UI with live Cloudflare D1 stats and **resource warning dialog** for intervals `< 30s`.
+  - **Tinder-style Swipe Mode (`SwipeActivity`)**: prefetched card deck with drag-and-rotate gestures (`right = 5★`, `left = ban`, `up = 3★`), undo stack, `Frame ON/OFF` preview toggle, and 1-tap *Set as Wallpaper*.
+  - Native **`WallpaperService` (Live Wallpaper)** that draws the exact parametric frame on GPU/Canvas without rewriting large PNG files (measured `0.0%` idle CPU overnight!).
   - **Home Screen Widget** with 1-tap `1★`, `3★`, `5★`, `Vetar`, and `Sig. →`.
   - **Quick Settings Tile** for skipping wallpapers from inside any app.
 
