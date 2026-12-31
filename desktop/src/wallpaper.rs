@@ -1,0 +1,39 @@
+use anyhow::Result;
+use std::path::Path;
+
+#[cfg(target_os = "macos")]
+pub fn set_wallpaper(path: &Path) -> Result<()> {
+    let abs = std::fs::canonicalize(path)?;
+    let p_str = abs.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!(
+        "tell application \"System Events\" to set picture of every desktop to POSIX file \"{p_str}\""
+    );
+    let status = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .status()?;
+    anyhow::ensure!(status.success(), "osascript failed to set macOS wallpaper");
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_wallpaper(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *const u16, f_win_ini: u32) -> i32;
+    }
+    const SPI_SETDESKWALLPAPER: u32 = 0x0014;
+    const SPIF_UPDATEINIFILE: u32 = 0x01;
+    const SPIF_SENDCHANGE: u32 = 0x02;
+    let abs = std::fs::canonicalize(path)?;
+    let wide: Vec<u16> = abs.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide.as_ptr(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+    anyhow::ensure!(ok != 0, "SystemParametersInfoW failed to set Windows wallpaper");
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn set_wallpaper(path: &Path) -> Result<()> {
+    anyhow::bail!("Automatic wallpaper setting is only implemented for macOS and Windows (rendered at {})", path.display())
+}

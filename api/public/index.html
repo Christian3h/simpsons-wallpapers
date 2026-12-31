@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Simpsons Wallpapers — Curador</title>
+<style>
+  :root { --bg:#0c0e12; --panel:#151922; --border:#273042; --text:#eef1f6; --muted:#97a2b6; --yellow:#facc15; --red:#f87171; --blue:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif; }
+  header { padding:16px 20px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  h1 { margin:0; font-size:18px; }
+  h1 span { color:var(--yellow); }
+  .stats { font-size:12.5px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; }
+  .stats b { color:var(--text); }
+  main { max-width:1360px; margin:0 auto; padding:16px 20px 48px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; }
+  button { background:#1d2330; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; font-family:inherit; }
+  button.active { background:var(--yellow); color:#12141a; border-color:var(--yellow); font-weight:600; }
+  button.danger { border-color:#5a282c; color:var(--red); }
+  button.primary { background:var(--blue); color:#07131d; border-color:var(--blue); font-weight:700; }
+  .hero { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; margin-bottom:18px; display:grid; grid-template-columns:1fr 260px; gap:16px; align-items:center; }
+  @media (max-width:860px) { .hero { grid-template-columns:1fr; } }
+  .hero img { width:100%; max-height:60vh; object-fit:contain; border-radius:10px; background:#07080b; }
+  .stars { display:flex; gap:6px; margin:10px 0; }
+  .stars button { flex:1; font-size:16px; padding:8px 0; }
+  .stars button.sel { background:var(--yellow); color:#111; border-color:var(--yellow); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+  .card img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:#07080b; cursor:pointer; }
+  .card-info { padding:8px 10px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+  .badge { font-size:11px; color:var(--yellow); font-weight:600; }
+  .badge.ban { color:var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Simpsons Wallpapers · <span>Curador D1</span></h1>
+  <div class="stats" id="stats">Cargando...</div>
+</header>
+<main>
+  <section class="hero">
+    <img id="hero-img" alt="Wallpaper actual" />
+    <div>
+      <div style="font-size:12px;color:var(--muted);">ID actual</div>
+      <div id="hero-id" style="font-size:12.5px;word-break:break-all;margin-bottom:4px;">—</div>
+      <div id="hero-meta" style="font-size:12.5px;color:var(--blue);margin-bottom:10px;">—</div>
+      <div class="stars" id="stars"></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+        <button class="primary" id="btn-next">Siguiente aleatorio ponderado →</button>
+        <button class="danger" id="btn-ban">No volver a mostrar</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="bar" id="filters">
+    <button data-f="all" class="active">Todas</button>
+    <button data-f="favorites">Favoritas (4–5★)</button>
+    <button data-f="rated">Puntuadas</button>
+    <button data-f="unrated">Sin votar</button>
+    <button data-f="banned">Vetadas</button>
+  </div>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+let current = null;
+let filter = "all";
+
+async function api(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function loadStats() {
+  const s = await api("/api/stats");
+  document.getElementById("stats").innerHTML =
+    `<span>Total <b>${s.total}</b></span><span>Puntuadas <b>${s.rated}</b></span><span>Sin votar <b>${s.unrated}</b></span><span>Vetadas <b>${s.banned}</b></span><span>Prom. <b>${s.avg_score ?? "—"}</b></span>`;
+}
+
+function renderHero(item) {
+  current = item;
+  document.getElementById("hero-img").src = item.image_url;
+  document.getElementById("hero-id").textContent = item.id;
+  document.getElementById("hero-meta").textContent = `${item.enh_w}×${item.enh_h} · ${item.category} · visto ${item.shown_count}x`;
+  const stars = document.getElementById("stars");
+  stars.innerHTML = [1,2,3,4,5].map(n =>
+    `<button data-s="${n}" class="${item.score === n ? "sel" : ""}">${n}★</button>`
+  ).join("");
+  stars.querySelectorAll("button").forEach(b => {
+    b.onclick = async () => {
+      const s = Number(b.dataset.s);
+      await api("/api/rate", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ id: current.id, score: s }) });
+      current.score = s;
+      renderHero(current);
+      loadStats();
+      loadGrid();
+    };
+  });
+  const banBtn = document.getElementById("btn-ban");
+  banBtn.textContent = item.banned ? "Quitar veto (restaurar)" : "No volver a mostrar";
+}
+
+async function nextWallpaper() {
+  renderHero(await api("/api/next"));
+  loadStats();
+}
+
+async function loadGrid() {
+  const data = await api(`/api/wallpapers?filter=${filter}&limit=48`);
+  const g = document.getElementById("grid");
+  g.innerHTML = data.items.map(it => `
+    <div class="card">
+      <img src="${it.image_url}" loading="lazy" alt="${it.id}" data-id="${it.id}" />
+      <div class="card-info">
+        <span>${it.enh_w}×${it.enh_h}</span>
+        <span class="badge ${it.banned ? "ban" : ""}">${it.banned ? "Vetada" : (it.score ? it.score + "★" : "Sin votar")}</span>
+      </div>
+    </div>
+  `).join("");
+  g.querySelectorAll("img").forEach((img, idx) => {
+    img.onclick = () => { renderHero(data.items[idx]); window.scrollTo({ top:0, behavior:"smooth" }); };
+  });
+}
+
+document.getElementById("btn-next").onclick = nextWallpaper;
+document.getElementById("btn-ban").onclick = async () => {
+  if (!current) return;
+  const newBan = !current.banned;
+  await api("/api/ban", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ id: current.id, banned: newBan }) });
+  if (newBan) await nextWallpaper(); else { current.banned = false; renderHero(current); }
+  loadStats();
+  loadGrid();
+};
+document.querySelectorAll("#filters button").forEach(b => {
+  b.onclick = () => {
+    filter = b.dataset.f;
+    document.querySelectorAll("#filters button").forEach(x => x.classList.toggle("active", x === b));
+    loadGrid();
+  };
+});
+
+Promise.all([loadStats(), nextWallpaper(), loadGrid()]).catch(e => console.error(e));
+</script>
+</body>
+</html>

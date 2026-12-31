@@ -1,0 +1,34 @@
+# Dependencies & build artifacts
+node_modules/
+.wrangler/
+api/worker-configuration.d.ts
+api/wrangler.local.jsonc
+api/seed.sql
+desktop/target/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Binaries & packages
+*.exe
+*.apk
+*.aab
+*.dmg
+*.app/
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Media libraries (never commit copyrighted images)
+originals/
+enhanced/
+excluded_vertical/
+manifest.json
+
+# Secrets & OS files
+.env
+.env.*
+.dev.vars
+.DS_Store
+Thumbs.db

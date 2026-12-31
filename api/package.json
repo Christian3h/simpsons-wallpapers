@@ -1,0 +1,18 @@
+{
+  "name": "simpsons-wallpapers-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types",
+    "check": "tsc --noEmit",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply simpsons-wallpapers-db --local",
+    "db:seed:local": "wrangler d1 execute simpsons-wallpapers-db --local --file=./seed.sql"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

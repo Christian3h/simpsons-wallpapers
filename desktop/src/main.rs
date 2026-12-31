@@ -1,0 +1,229 @@
+mod frame;
+mod store;
+mod tray;
+mod wallpaper;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use frame::{render_framed, FrameOptions, FrameStyle};
+use serde_json::json;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use store::{default_db_path, default_library_dir, default_output_path, Store};
+
+#[derive(Parser)]
+#[command(name = "simpsons-wall", about = "Framed @scenic_simpsons wallpaper manager (local + Cloudflare D1/R2)")]
+struct Cli {
+    #[arg(long, default_value_os_t = default_library_dir())]
+    library: PathBuf,
+    #[arg(long, default_value_os_t = default_db_path())]
+    db: PathBuf,
+    #[arg(long, default_value = "classic", help = "classic | minimal | dark | none")]
+    style: String,
+    #[arg(long, default_value = "2560x1664", help = "Target screen resolution WxH")]
+    size: String,
+    #[arg(long, default_value_t = 73.0, help = "Frame zoom percentage (45..90)")]
+    scale: f32,
+    #[arg(long, default_value_t = -1.1, help = "Frame tilt in degrees (e.g. 0, -1.1, 1.5)")]
+    tilt: f32,
+    #[arg(long, help = "Optional Cloudflare Worker API URL for syncing ratings/bans")]
+    api_url: Option<String>,
+    #[command(subcommand)]
+    cmd: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Launch native menu bar / system tray app (default)
+    Tray {
+        /// Rotation interval in seconds (min 5, or 0 for manual)
+        #[arg(long)]
+        seconds: Option<u64>,
+        /// Rotation interval in minutes (ignored if --seconds is set)
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+    },
+    /// Pick next weighted non-banned wallpaper, render the frame, and set desktop background
+    Next {
+        #[arg(long, default_value_t = 30)]
+        exclude_recent: usize,
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// Render & apply a specific wallpaper ID
+    Set { id: String },
+    /// Render a wallpaper to a PNG file without changing the OS desktop
+    Preview {
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Rate the current wallpaper (1..5 stars)
+    Rate { score: i64 },
+    /// Ban the current wallpaper so it never appears again, and immediately switch to next
+    Ban,
+    /// Unban a previously banned wallpaper by ID
+    Unban { id: String },
+    /// Show stats and currently active wallpaper
+    Status,
+    /// Run background rotation loop
+    Run {
+        /// Rotation interval in seconds (min 5)
+        #[arg(long)]
+        seconds: Option<u64>,
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+    },
+}
+
+fn parse_size(s: &str) -> Result<(u32, u32)> {
+    let (w, h) = s
+        .split_once('x')
+        .or_else(|| s.split_once('X'))
+        .context("size must be WxH (e.g. 2560x1664)")?;
+    Ok((w.trim().parse()?, h.trim().parse()?))
+}
+
+fn sync_post(api_url: Option<&str>, path: &str, body: serde_json::Value) {
+    let Some(base) = api_url else { return };
+    let url = format!("{}{}", base.trim_end_matches('/'), path);
+    if let Err(e) = ureq::post(&url).send_json(body) {
+        eprintln!("[sync warning] failed POST {url}: {e}");
+    }
+}
+
+fn apply_wallpaper(
+    store: &Store,
+    library: &PathBuf,
+    id: &str,
+    opts: FrameOptions,
+) -> Result<PathBuf> {
+    let w = store
+        .get(id)?
+        .with_context(|| format!("wallpaper '{id}' not found in DB"))?;
+    let src = library.join(&w.rel_file);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    // Alternate filename so macOS System Events always reloads the image cleanly
+    let cache_dir = default_output_path().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&cache_dir)?;
+    let out = cache_dir.join(format!("current_{ts}.png"));
+    render_framed(&src, &out, opts)?;
+    wallpaper::set_wallpaper(&out)?;
+    store.mark_shown(&w.id)?;
+
+    // Keep only the latest 2 rendered cache files
+    let mut old: Vec<_> = std::fs::read_dir(&cache_dir)?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("current_") && e.path() != out)
+        .collect();
+    old.sort_by_key(|e| e.file_name());
+    for e in old {
+        let _ = std::fs::remove_file(e.path());
+    }
+    println!(
+        "Applied {} ({}×{}, score: {}, shown: {}x) -> {}",
+        w.id,
+        w.enh_w,
+        w.enh_h,
+        w.score.map(|s| format!("{s}★")).unwrap_or_else(|| "unrated".into()),
+        w.shown_count + 1,
+        out.display()
+    );
+    Ok(out)
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let (width, height) = parse_size(&cli.size)?;
+    let style = FrameStyle::parse(&cli.style)?;
+    let opts = FrameOptions {
+        width,
+        height,
+        style,
+        scale_pct: cli.scale,
+        tilt_deg: cli.tilt,
+    };
+
+    let mut store = Store::open(&cli.db)?;
+    let manifest = cli.library.join("manifest.json");
+    if manifest.exists() {
+        let added = store.seed_from_manifest(&manifest)?;
+        if added > 0 {
+            println!("Seeded {added} wallpapers from manifest.json");
+        }
+    }
+
+    match cli.cmd.unwrap_or(Command::Tray { seconds: None, minutes: 30 }) {
+        Command::Tray { seconds, minutes } => {
+            let secs = match seconds {
+                Some(0) => 0,
+                Some(s) => s.max(5),
+                None => (minutes * 60).max(5),
+            };
+            tray::run_tray(store, cli.library, opts, cli.api_url, secs)?;
+        }
+        Command::Next { exclude_recent, category } => {
+            let next = store.pick_next(exclude_recent, category.as_deref())?;
+            apply_wallpaper(&store, &cli.library, &next.id, opts)?;
+        }
+        Command::Set { id } => {
+            apply_wallpaper(&store, &cli.library, &id, opts)?;
+        }
+        Command::Preview { id, out } => {
+            let w = store.get(&id)?.with_context(|| format!("wallpaper '{id}' not found"))?;
+            let src = cli.library.join(&w.rel_file);
+            render_framed(&src, &out, opts)?;
+            println!("Rendered preview {} -> {}", w.id, out.display());
+        }
+        Command::Rate { score } => {
+            let cur = store.current_id()?.context("no current wallpaper set yet")?;
+            store.set_score(&cur, Some(score))?;
+            sync_post(cli.api_url.as_deref(), "/api/rate", json!({ "id": cur, "score": score }));
+            println!("Rated {cur} -> {score}★");
+        }
+        Command::Ban => {
+            let cur = store.current_id()?.context("no current wallpaper set yet")?;
+            store.set_banned(&cur, true)?;
+            sync_post(cli.api_url.as_deref(), "/api/ban", json!({ "id": cur, "banned": true }));
+            println!("Banned {cur}. Switching to next...");
+            let next = store.pick_next(30, None)?;
+            apply_wallpaper(&store, &cli.library, &next.id, opts)?;
+        }
+        Command::Unban { id } => {
+            store.set_banned(&id, false)?;
+            sync_post(cli.api_url.as_deref(), "/api/ban", json!({ "id": id, "banned": false }));
+            println!("Unbanned {id}");
+        }
+        Command::Status => {
+            let s = store.stats()?;
+            println!("Total: {} | Rated: {} | Unrated: {} | Banned: {} | Avg: {}",
+                s.total, s.rated, s.unrated, s.banned,
+                s.avg_score.map(|a| format!("{a:.2}★")).unwrap_or_else(|| "—".into())
+            );
+            if let Some(cur) = store.current_id()? {
+                if let Some(w) = store.get(&cur)? {
+                    println!("Current: {} ({}×{}, {}, score: {}, banned: {}, shown: {}x)",
+                        w.id, w.enh_w, w.enh_h, w.category,
+                        w.score.map(|x| format!("{x}★")).unwrap_or_else(|| "unrated".into()),
+                        w.banned, w.shown_count
+                    );
+                }
+            }
+        }
+        Command::Run { seconds, minutes } => {
+            let secs = seconds.unwrap_or(minutes * 60).max(5);
+            println!("Starting rotation every {secs}s (Ctrl+C to stop)...");
+            loop {
+                let next = store.pick_next(30, None)?;
+                if let Err(e) = apply_wallpaper(&store, &cli.library, &next.id, opts) {
+                    eprintln!("[error] {e}");
+                }
+                std::thread::sleep(Duration::from_secs(secs));
+            }
+        }
+    }
+    Ok(())
+}

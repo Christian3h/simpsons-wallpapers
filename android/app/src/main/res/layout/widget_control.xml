@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="10dp"
+    android:background="#D9141820"
+    android:gravity="center">
+
+    <TextView
+        android:id="@+id/widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Simpsons Wallpapers"
+        android:textColor="#FACC15"
+        android:textSize="12sp"
+        android:gravity="center"
+        android:paddingBottom="6dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center">
+
+        <Button
+            android:id="@+id/btn_rate_1"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:text="1★"
+            android:textSize="11sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#262D3D" />
+
+        <Button
+            android:id="@+id/btn_rate_3"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:text="3★"
+            android:textSize="11sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#262D3D" />
+
+        <Button
+            android:id="@+id/btn_rate_5"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:text="5★"
+            android:textSize="11sp"
+            android:textColor="#111318"
+            android:backgroundTint="#FACC15" />
+
+        <Button
+            android:id="@+id/btn_ban"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:text="Vetar"
+            android:textSize="11sp"
+            android:textColor="#F87171"
+            android:backgroundTint="#3A1D22" />
+
+        <Button
+            android:id="@+id/btn_next"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1.3"
+            android:text="Sig. →"
+            android:textSize="11sp"
+            android:textColor="#06131D"
+            android:backgroundTint="#38BDF8" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
+
+    <application
+        android:allowBackup="true"
+        android:label="Simpsons Wallpapers"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Native Live Wallpaper (renders exact Simpson frame on Canvas down to 5s!) -->
+        <service
+            android:name=".SimpsonsWallpaperService"
+            android:exported="true"
+            android:label="Simpsons Sala"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+        </service>
+
+        <!-- Quick Settings Tile (swipe down from any app -> Next wallpaper) -->
+        <service
+            android:name=".NextWallpaperTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_gallery"
+            android:label="Siguiente fondo"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Home Screen Widget (Next / 1-5★ / Ban) -->
+        <receiver
+            android:name=".ControlWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="net.prigma.simpsonswall.ACTION_NEXT" />
+                <action android:name="net.prigma.simpsonswall.ACTION_BAN" />
+                <action android:name="net.prigma.simpsonswall.ACTION_RATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/control_widget_info" />
+        </receiver>
+    </application>
+</manifest>
