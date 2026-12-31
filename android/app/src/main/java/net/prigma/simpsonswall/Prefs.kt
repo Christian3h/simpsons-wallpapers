@@ -12,7 +12,9 @@ object Prefs {
 
     fun apiUrl(ctx: Context): String =
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-            .getString(KEY_API_URL, "") ?: ""
+            .getString(KEY_API_URL, BuildConfig.DEFAULT_API_URL)
+            ?.ifBlank { BuildConfig.DEFAULT_API_URL }
+            ?: BuildConfig.DEFAULT_API_URL
 
     fun setApiUrl(ctx: Context, url: String) {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()

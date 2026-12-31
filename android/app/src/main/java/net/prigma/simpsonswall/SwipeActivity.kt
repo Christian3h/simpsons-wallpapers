@@ -15,6 +15,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -199,7 +201,14 @@ class SwipeActivity : Activity() {
         actions.addView(roundAction("⤢", "#122B3B", "#38BDF8", 50) { setAsWallpaper() })
         root.addView(actions)
 
+        val baseL = dp(16); val baseT = dp(14); val baseR = dp(16); val baseB = dp(20)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(baseL + bars.left, baseT + bars.top, baseR + bars.right, baseB + bars.bottom)
+            insets
+        }
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
 
         if (Prefs.apiUrl(this).isBlank()) {
             emptyView.text = "Configurá primero la URL del Worker en la pantalla anterior."

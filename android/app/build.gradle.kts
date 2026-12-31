@@ -13,8 +13,14 @@ android {
         applicationId = "net.prigma.simpsonswall"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
+        val defaultApi = System.getenv("DEFAULT_API_URL") ?: ""
+        buildConfigField("String", "DEFAULT_API_URL", "\"$defaultApi\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     val ksPath = System.getenv("KEYSTORE_PATH")

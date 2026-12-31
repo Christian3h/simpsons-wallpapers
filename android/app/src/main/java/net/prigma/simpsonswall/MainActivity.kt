@@ -15,6 +15,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -53,7 +55,7 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#EEF1F6"))
         })
         titleCol.addView(TextView(this).apply {
-            text = "Marco paramétrico · v0.2.0"
+            text = "Marco paramétrico · v0.2.1"
             textSize = 12.5f
             setTextColor(Color.parseColor("#FACC15"))
         })
@@ -214,10 +216,19 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(2), dp(8), dp(8))
         })
 
-        setContentView(ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0C0E12"))
+            clipToPadding = false
             addView(root)
-        })
+        }
+        val baseL = dp(20); val baseT = dp(18); val baseR = dp(20); val baseB = dp(28)
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            root.setPadding(baseL + bars.left, baseT + bars.top, baseR + bars.right, baseB + bars.bottom)
+            insets
+        }
+        setContentView(scroll)
+        ViewCompat.requestApplyInsets(scroll)
     }
 
     override fun onResume() {
