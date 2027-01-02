@@ -46,6 +46,7 @@ interface UserOverrideRow {
   starts_at: number | null;
   ends_at: number | null;
   active: number;
+  last_shown_at: number | null;
   updated_at: number;
 }
 
@@ -162,6 +163,7 @@ function formatOverride(row: UserOverrideRow | null) {
     starts_at: row.starts_at,
     ends_at: row.ends_at,
     active: row.active === 1,
+    last_shown_at: row.last_shown_at ?? null,
   };
 }
 function withImageUrl(row: WallpaperRow, user: UserProfile, ratings: WallpaperRating[] = []) {
@@ -358,6 +360,9 @@ export default {
             size: activeOverride.size,
             has_custom_image: Boolean(activeOverride.custom_r2_key || activeOverride.wallpaper_id),
           };
+          ctx.waitUntil(
+            env.DB.prepare(`UPDATE user_overrides SET last_shown_at = ? WHERE user_id = ?`).bind(now, user.id).run(),
+          );
         }
 
         return json({ ...basePayload, override: overridePayload });
