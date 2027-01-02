@@ -50,8 +50,10 @@
   .field { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
   .field input, .field select { background:#0c0f15; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:13px; width:100%; font-family:inherit; }
   #ov-preview { max-width:100%; max-height:420px; border-radius:18px; border:3px solid #2e374b; background:#07080b; display:block; margin:0 auto; }
-  .ov-msg { font-size:12.5px; margin-top:8px; min-height:18px; color:var(--green); font-weight:600; }
+  .ov-msg { font-size:12.5px; margin-top:8px; min-height:18px; color:var(--green); font-weight:600; transition:all .25s ease; }
   .ov-msg.err { color:var(--red); }
+  @keyframes popIn { from { opacity:0; transform:translateY(4px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+  .ov-msg.anim { animation:popIn .25s ease; }
 </style>
 </head>
 <body>
@@ -88,6 +90,14 @@
   </section>
 
   <section class="override-panel">
+    <div id="ov-lock" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <strong style="font-size:14px;">🔒 Sorpresa / Mensaje (protegido con PIN)</strong>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input type="password" id="ov-pin-input" inputmode="numeric" maxlength="12" placeholder="PIN" style="width:110px;background:#0c0f15;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;" />
+        <button class="primary" id="ov-unlock">Desbloquear</button>
+      </div>
+    </div>
+    <div id="ov-body" style="display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
         <strong style="font-size:14px;">Sorpresa / Mensaje para un perfil</strong>
@@ -146,6 +156,7 @@
         <div style="font-size:11px;color:var(--muted);margin-top:6px;">Vista previa con márgenes seguros</div>
         <div id="ov-msg" class="ov-msg"></div>
       </div>
+    </div>
     </div>
   </section>
 
@@ -440,6 +451,11 @@ async function loadOverride() {
     ovPngKey = null;
     ovPhotoImg = null;
     ovPngImg = null;
+    document.getElementById("ov-text").value = "";
+    document.getElementById("ov-start").value = "";
+    document.getElementById("ov-end").value = "";
+    document.getElementById("ov-photo").value = "";
+    document.getElementById("ov-png").value = "";
   }
   drawOvPreview();
 }
@@ -460,18 +476,43 @@ document.getElementById("ov-png").onchange = async (e) => {
   ovPngImg = await loadImageEl(up.url);
   drawOvPreview();
 };
+function showOvMsg(text, isError = false) {
+  const msgEl = document.getElementById("ov-msg");
+  msgEl.className = isError ? "ov-msg err" : "ov-msg";
+  void msgEl.offsetWidth;
+  msgEl.classList.add("anim");
+  msgEl.textContent = text;
+}
+
+document.getElementById("ov-unlock").onclick = async () => {
+  const pin = document.getElementById("ov-pin-input").value.trim();
+  const res = await fetch("/api/pin", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pin }),
+  });
+  if (res.ok) {
+    document.getElementById("ov-lock").style.display = "none";
+    document.getElementById("ov-body").style.display = "block";
+    loadOverride();
+  } else {
+    document.getElementById("ov-pin-input").value = "";
+    document.getElementById("ov-pin-input").placeholder = "PIN incorrecto";
+  }
+};
+document.getElementById("ov-pin-input").addEventListener("keydown", e => {
+  if (e.key === "Enter") document.getElementById("ov-unlock").click();
+});
+
 ["ov-text", "ov-pos", "ov-size", "ov-device"].forEach(id => {
   document.getElementById(id).oninput = drawOvPreview;
   document.getElementById(id).onchange = drawOvPreview;
 });
 document.getElementById("ov-user").onchange = loadOverride;
 document.getElementById("ov-save").onclick = async () => {
-  const msgEl = document.getElementById("ov-msg");
-  msgEl.className = "ov-msg";
   const target = document.getElementById("ov-user").value.trim() || userName;
   if (!target) {
-    msgEl.className = "ov-msg err";
-    msgEl.textContent = "Escribí el nombre del perfil destino.";
+    showOvMsg("Escribí el nombre del perfil destino.", true);
     return;
   }
   try {
@@ -493,24 +534,20 @@ document.getElementById("ov-save").onclick = async () => {
       }),
     });
     await loadOverride();
-    msgEl.textContent = `✓ Sorpresa activada para ${target}`;
+    showOvMsg(`✓ Sorpresa activada para ${target}`, false);
   } catch (err) {
-    msgEl.className = "ov-msg err";
-    msgEl.textContent = `Error: ${err.message || err}`;
+    showOvMsg(`Error: ${err.message || err}`, true);
   }
 };
 document.getElementById("ov-clear").onclick = async () => {
-  const msgEl = document.getElementById("ov-msg");
-  msgEl.className = "ov-msg";
   const target = document.getElementById("ov-user").value.trim() || userName;
   if (!target) return;
   try {
     await api(`/api/override?user=${encodeURIComponent(target)}`, { method: "DELETE" });
     await loadOverride();
-    msgEl.textContent = `Sorpresa quitada para ${target}`;
+    showOvMsg(`✕ Sorpresa desactivada para ${target}`, true);
   } catch (err) {
-    msgEl.className = "ov-msg err";
-    msgEl.textContent = `Error: ${err.message || err}`;
+    showOvMsg(`Error: ${err.message || err}`, true);
   }
 };
 

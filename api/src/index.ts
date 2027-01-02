@@ -52,6 +52,7 @@ interface UserOverrideRow {
 
 type OptionalEnv = Env & {
   API_TOKEN?: string;
+  ADMIN_PIN?: string;
 };
 
 const DEFAULT_USER: UserProfile = { id: "default", displayName: "General" };
@@ -464,6 +465,13 @@ export default {
           offset,
           items: res.results.map((r) => withImageUrl(r, user, ratingsMap.get(r.id) ?? [])),
         });
+      }
+
+      if (path === "/api/pin" && request.method === "POST") {
+        const body = await request.json<{ pin?: string }>();
+        const expected = env.ADMIN_PIN || "1234";
+        const ok = typeof body.pin === "string" && timingSafeEqual(body.pin.trim(), expected);
+        return json({ ok }, ok ? 200 : 403);
       }
 
       if (path === "/api/upload" && request.method === "POST") {
