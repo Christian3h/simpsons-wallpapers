@@ -26,6 +26,14 @@ impl FrameStyle {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct OverlayOptions {
+    pub png_path: Option<std::path::PathBuf>,
+    pub text: Option<String>,
+    pub position: String,
+    pub size: String,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FrameOptions {
     pub width: u32,
@@ -158,6 +166,149 @@ pub fn render_framed(art_path: &Path, out_path: &Path, opts: FrameOptions) -> Re
     let pixmap = render_framed_pixmap(&src, opts)?;
     save_pixmap(&pixmap, out_path)?;
     Ok(())
+}
+
+pub fn render_framed_with_overlay(
+    art_path: &Path,
+    out_path: &Path,
+    opts: FrameOptions,
+    overlay: Option<&OverlayOptions>,
+) -> Result<()> {
+    let src: DynamicImage = image::open(art_path)
+        .with_context(|| format!("failed to open artwork {}", art_path.display()))?;
+    let mut pixmap = render_framed_pixmap(&src, opts)?;
+    if let Some(ov) = overlay {
+        draw_overlay(&mut pixmap, ov);
+    }
+    save_pixmap(&pixmap, out_path)?;
+    Ok(())
+}
+
+pub fn draw_overlay(pixmap: &mut Pixmap, ov: &OverlayOptions) {
+    let has_png = ov.png_path.as_ref().is_some_and(|p| p.exists());
+    let text = ov.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if !has_png && text.is_none() {
+        return;
+    }
+
+    let w = pixmap.width() as f32;
+    let h = pixmap.height() as f32;
+    let pad_x = w * 0.05;
+    let pad_top = h * 0.08;
+    let pad_bot = h * 0.10;
+    let frac = match ov.size.as_str() {
+        "small" => 0.14,
+        "large" => 0.28,
+        _ => 0.20,
+    };
+    let is_right = ov.position.ends_with("right");
+    let is_bottom = ov.position.starts_with("bottom");
+
+    let mut png_pm: Option<Pixmap> = None;
+    let mut png_w = 0f32;
+    let mut png_h = 0f32;
+    if let Some(path) = ov.png_path.as_ref() {
+        if let Ok(img) = image::open(path) {
+            if img.width() > 0 && img.height() > 0 {
+                png_w = (w * frac).round().max(16.0);
+                png_h = (png_w * (img.height() as f32 / img.width() as f32)).round().max(16.0);
+                let resized = img.resize_exact(png_w as u32, png_h as u32, FilterType::Lanczos3).to_rgba8();
+                if let Ok(pm) = image_to_pixmap(&resized) {
+                    png_pm = Some(pm);
+                }
+            }
+        }
+    }
+
+    let text_px = (w * 0.036).max(24.0);
+    let text_h = if text.is_some() { text_px * 1.25 } else { 0.0 };
+    let gap = if png_pm.is_some() && text.is_some() { h * 0.01 } else { 0.0 };
+    let total_h = png_h + gap + text_h;
+
+    let mut y = if is_bottom { h - pad_bot - total_h } else { pad_top };
+
+    if let Some(pm) = png_pm {
+        let x = if is_right { w - pad_x - png_w } else { pad_x };
+        pixmap.draw_pixmap(
+            x.round() as i32,
+            y.round() as i32,
+            pm.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        y += png_h + gap;
+    }
+
+    if let Some(txt) = text {
+        let font_path = if cfg!(target_os = "macos") {
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+        } else {
+            "C:\\Windows\\Fonts\\arialbd.ttf"
+        };
+        let Ok(bytes) = std::fs::read(font_path) else { return };
+        let Ok(font) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) else { return };
+
+        let mut glyphs = Vec::new();
+        let mut total_w = 0f32;
+        for ch in txt.chars() {
+            let (metrics, bitmap) = font.rasterize(ch, text_px);
+            total_w += metrics.advance_width;
+            glyphs.push((metrics, bitmap));
+        }
+
+        let start_x = if is_right { w - pad_x - total_w } else { pad_x };
+        let baseline_y = y + text_px;
+
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+
+        let mut blend = |gx: i32, gy: i32, cov: u8, r: u8, g: u8, b: u8| {
+            if gx < 0 || gy < 0 || gx >= pw || gy >= ph || cov == 0 {
+                return;
+            }
+            let idx = ((gy * pw + gx) * 4) as usize;
+            let a = cov as f32 / 255.0;
+            data[idx] = (data[idx] as f32 * (1.0 - a) + r as f32 * a) as u8;
+            data[idx + 1] = (data[idx + 1] as f32 * (1.0 - a) + g as f32 * a) as u8;
+            data[idx + 2] = (data[idx + 2] as f32 * (1.0 - a) + b as f32 * a) as u8;
+        };
+
+        // Pass 1: dark outline
+        let mut pen_x = start_x;
+        for (m, bmp) in &glyphs {
+            let ox = pen_x.round() as i32 + m.xmin;
+            let oy = baseline_y.round() as i32 - m.height as i32 - m.ymin;
+            for row in 0..m.height as i32 {
+                for col in 0..m.width as i32 {
+                    let cov = bmp[(row * m.width as i32 + col) as usize];
+                    if cov > 20 {
+                        for dy in -2..=2 {
+                            for dx in -2..=2 {
+                                blend(ox + col + dx, oy + row + dy, cov, 25, 20, 24);
+                            }
+                        }
+                    }
+                }
+            }
+            pen_x += m.advance_width;
+        }
+
+        // Pass 2: crisp white fill
+        pen_x = start_x;
+        for (m, bmp) in &glyphs {
+            let ox = pen_x.round() as i32 + m.xmin;
+            let oy = baseline_y.round() as i32 - m.height as i32 - m.ymin;
+            for row in 0..m.height as i32 {
+                for col in 0..m.width as i32 {
+                    let cov = bmp[(row * m.width as i32 + col) as usize];
+                    blend(ox + col, oy + row, cov, 255, 255, 255);
+                }
+            }
+            pen_x += m.advance_width;
+        }
+    }
 }
 
 pub fn render_framed_pixmap(src: &DynamicImage, opts: FrameOptions) -> Result<Pixmap> {

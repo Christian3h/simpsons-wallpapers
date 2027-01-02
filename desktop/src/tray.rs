@@ -1,4 +1,4 @@
-use crate::frame::{render_framed, FrameOptions, FrameStyle};
+use crate::frame::{render_framed_with_overlay, FrameOptions, FrameStyle, OverlayOptions};
 use crate::store::Store;
 use crate::wallpaper;
 use anyhow::Result;
@@ -59,12 +59,85 @@ fn sync_post(api_url: Option<&str>, path: &str, body: serde_json::Value) {
     }
 }
 
-fn apply_id_disk(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions) -> Result<()> {
+fn cache_url_file(url: &str, filename: &str) -> Option<PathBuf> {
+    let cache_dir = crate::store::default_output_path().parent()?.to_path_buf();
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let path = cache_dir.join(filename);
+    if path.exists() {
+        return Some(path);
+    }
+    let resp = ureq::get(url).call().ok()?;
+    let mut reader = resp.into_body().into_reader();
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut reader, &mut bytes).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
+fn fetch_active_override(api_url: Option<&str>, user: &str) -> (Option<PathBuf>, Option<OverlayOptions>) {
+    let Some(base) = api_url else { return (None, None) };
+    let base = base.trim_end_matches('/');
+    let url = if user.is_empty() {
+        format!("{base}/api/override")
+    } else {
+        format!("{base}/api/override?user={user}")
+    };
+    let Ok(resp) = ureq::get(&url).call() else { return (None, None) };
+    let Ok(v) = resp.into_body().read_json::<serde_json::Value>() else { return (None, None) };
+    let Some(ov) = v.get("override").filter(|x| !x.is_null()) else { return (None, None) };
+    if !ov.get("active").and_then(|x| x.as_bool()).unwrap_or(false) {
+        return (None, None);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    if let Some(s) = ov.get("starts_at").and_then(|x| x.as_i64()) {
+        if now < s { return (None, None); }
+    }
+    if let Some(e) = ov.get("ends_at").and_then(|x| x.as_i64()) {
+        if now > e { return (None, None); }
+    }
+
+    let custom_photo = ov
+        .get("custom_url")
+        .and_then(|x| x.as_str())
+        .and_then(|u| {
+            let key = ov.get("custom_r2_key").and_then(|k| k.as_str()).unwrap_or("photo");
+            let safe = key.replace('/', "_");
+            cache_url_file(&format!("{base}{u}"), &format!("ov_{safe}"))
+        });
+
+    let png_path = ov
+        .get("overlay_url")
+        .and_then(|x| x.as_str())
+        .and_then(|u| {
+            let key = ov.get("overlay_r2_key").and_then(|k| k.as_str()).unwrap_or("png");
+            let safe = key.replace('/', "_");
+            cache_url_file(&format!("{base}{u}"), &format!("ov_{safe}"))
+        });
+
+    let text = ov.get("text").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let position = ov.get("position").and_then(|x| x.as_str()).unwrap_or("bottom-right").to_string();
+    let size = ov.get("size").and_then(|x| x.as_str()).unwrap_or("medium").to_string();
+
+    (custom_photo, Some(OverlayOptions { png_path, text, position, size }))
+}
+
+fn apply_id_disk(
+    store: &Store,
+    library: &PathBuf,
+    id: &str,
+    opts: FrameOptions,
+    api_url: Option<&str>,
+    user: &str,
+) -> Result<()> {
     let w = match store.get(id)? {
         Some(w) => w,
         None => return Ok(()),
     };
-    let src = library.join(&w.rel_file);
+    let (custom_photo, ov) = fetch_active_override(api_url, user);
+    let src = custom_photo.unwrap_or_else(|| library.join(&w.rel_file));
     let cache_dir = crate::store::default_output_path().parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&cache_dir)?;
 
@@ -75,7 +148,7 @@ fn apply_id_disk(store: &Store, library: &PathBuf, id: &str, opts: FrameOptions)
         + 1;
     let out = cache_dir.join(format!("wall_{seq}_{}.jpg", w.id));
 
-    render_framed(&src, &out, opts)?;
+    render_framed_with_overlay(&src, &out, opts, ov.as_ref())?;
     wallpaper::set_wallpaper(&out)?;
     store.mark_shown(&w.id)?;
     store.set_meta("render_seq", &seq.to_string())?;
@@ -102,13 +175,16 @@ fn apply_id(
     id: &str,
     opts: FrameOptions,
     layer: &mut wallpaper::DesktopLayer,
+    api_url: Option<&str>,
+    user: &str,
 ) -> Result<()> {
     let w = match store.get(id)? {
         Some(w) => w,
         None => return Ok(()),
     };
-    let src = library.join(&w.rel_file);
-    layer.apply_artwork(&src, opts)?;
+    let (custom_photo, ov) = fetch_active_override(api_url, user);
+    let src = custom_photo.unwrap_or_else(|| library.join(&w.rel_file));
+    layer.apply_artwork(&src, opts, ov.as_ref())?;
     store.mark_shown(&w.id)?;
     Ok(())
 }
@@ -120,8 +196,10 @@ fn apply_id(
     id: &str,
     opts: FrameOptions,
     _layer: &mut (),
+    api_url: Option<&str>,
+    user: &str,
 ) -> Result<()> {
-    apply_id_disk(store, library, id, opts)
+    apply_id_disk(store, library, id, opts, api_url, user)
 }
 
 fn confirm_fast_interval(secs: u64) -> bool {
@@ -412,7 +490,7 @@ pub fn run_tray(
         .flatten()
         .or_else(|| store.pick_next(30, None).ok().map(|w| w.id));
     if let Some(id) = initial_id {
-        if let Err(e) = apply_id(&store, &library, &id, opts, &mut desktop_layer) {
+        if let Err(e) = apply_id(&store, &library, &id, opts, &mut desktop_layer, api_url.as_deref(), &user_name) {
             eprintln!("[error] failed to apply initial wallpaper {id}: {e}");
         }
     }
@@ -434,7 +512,7 @@ pub fn run_tray(
             if now >= target {
                 match store.pick_next(30, None) {
                     Ok(next) => {
-                        if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                        if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer, api_url.as_deref(), &user_name) {
                             eprintln!("[error] failed to apply {}: {e}", next.id);
                         }
                     }
@@ -458,7 +536,7 @@ pub fn run_tray(
                 "next" => {
                     match store.pick_next(30, None) {
                         Ok(next) => {
-                            if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                            if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer, api_url.as_deref(), &user_name) {
                                 eprintln!("[error] failed to apply {}: {e}", next.id);
                             }
                         }
@@ -481,7 +559,7 @@ pub fn run_tray(
                         sync_post(api_url.as_deref(), "/api/ban", body);
                         match store.pick_next(30, None) {
                             Ok(next) => {
-                                if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer) {
+                                if let Err(e) = apply_id(&store, &library, &next.id, opts, &mut desktop_layer, api_url.as_deref(), &user_name) {
                                     eprintln!("[error] failed to apply {}: {e}", next.id);
                                 }
                             }
@@ -495,7 +573,7 @@ pub fn run_tray(
                 }
                 "lockscreen" => {
                     if let Ok(Some(cur)) = store.current_id() {
-                        if let Err(e) = apply_id_disk(&store, &library, &cur, opts) {
+                        if let Err(e) = apply_id_disk(&store, &library, &cur, opts, api_url.as_deref(), &user_name) {
                             eprintln!("[error] failed to set lock screen wallpaper {cur}: {e}");
                         }
                     }
@@ -545,7 +623,7 @@ pub fn run_tray(
                         opts.style = st;
                         let _ = store.set_meta("frame_style", st_name);
                         if let Ok(Some(cur)) = store.current_id() {
-                            if let Err(e) = apply_id(&store, &library, &cur, opts, &mut desktop_layer) {
+                            if let Err(e) = apply_id(&store, &library, &cur, opts, &mut desktop_layer, api_url.as_deref(), &user_name) {
                                 eprintln!("[error] failed to restyle {cur}: {e}");
                             }
                         }

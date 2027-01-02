@@ -70,7 +70,12 @@ impl DesktopLayer {
     /// Renders `art_path` in memory and swaps it directly onto GPU-backed borderless
     /// desktop-level windows behind Finder icons across all connected screens and Spaces.
     /// Bypasses WallpaperAgent / WallpaperImageExtension / filecoordinationd entirely.
-    pub fn apply_artwork(&mut self, art_path: &Path, opts: crate::frame::FrameOptions) -> Result<()> {
+    pub fn apply_artwork(
+        &mut self,
+        art_path: &Path,
+        opts: crate::frame::FrameOptions,
+        overlay: Option<&crate::frame::OverlayOptions>,
+    ) -> Result<()> {
         use anyhow::Context;
         use objc2::rc::autoreleasepool;
         use objc2::AnyThread;
@@ -161,7 +166,10 @@ impl DesktopLayer {
                 let mut screen_opts = opts;
                 screen_opts.width = px_w;
                 screen_opts.height = px_h;
-                let pm = crate::frame::render_framed_pixmap(&src, screen_opts)?;
+                let mut pm = crate::frame::render_framed_pixmap(&src, screen_opts)?;
+                if let Some(ov) = overlay {
+                    crate::frame::draw_overlay(&mut pm, ov);
+                }
                 rendered.entry((px_w, px_h)).or_insert(pm)
             };
 
