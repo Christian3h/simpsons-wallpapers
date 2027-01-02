@@ -43,6 +43,13 @@
   .card-votes { padding:0 10px 9px; display:flex; flex-wrap:wrap; gap:4px; }
   .badge { font-size:11px; color:var(--yellow); font-weight:600; }
   .badge.ban { color:var(--red); }
+  .override-panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 16px; margin-bottom:18px; }
+  .override-grid { display:grid; grid-template-columns:1fr 220px; gap:16px; align-items:start; margin-top:12px; }
+  @media (max-width:860px) { .override-grid { grid-template-columns:1fr; } }
+  .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
+  .field { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .field input, .field select { background:#0c0f15; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:13px; width:100%; font-family:inherit; }
+  #ov-preview { width:210px; height:455px; border-radius:22px; border:3px solid #2e374b; background:#07080b; display:block; margin:0 auto; }
 </style>
 </head>
 <body>
@@ -74,6 +81,60 @@
       <div class="all-votes">
         <span style="font-weight:600;color:var(--text);">Votos de todos:</span>
         <div id="hero-votes" style="display:flex;flex-wrap:wrap;gap:5px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="override-panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div>
+        <strong style="font-size:14px;">Sorpresa / Mensaje para un perfil</strong>
+        <span id="ov-status" style="font-size:12px;color:var(--muted);margin-left:8px;">Sin sorpresa activa</span>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="primary" id="ov-save">Activar sorpresa</button>
+        <button class="danger" id="ov-clear">Quitar</button>
+      </div>
+    </div>
+    <div class="override-grid">
+      <div class="form-grid">
+        <label class="field">Perfil destino
+          <input type="text" id="ov-user" placeholder="Ej: Ana" maxlength="40" />
+        </label>
+        <label class="field">Texto en esquina (opcional)
+          <input type="text" id="ov-text" placeholder="Ej: Te amo" maxlength="120" />
+        </label>
+        <label class="field">Esquina
+          <select id="ov-pos">
+            <option value="bottom-right">Abajo derecha</option>
+            <option value="bottom-left">Abajo izquierda</option>
+            <option value="top-right">Arriba derecha</option>
+            <option value="top-left">Arriba izquierda</option>
+          </select>
+        </label>
+        <label class="field">Tamaño
+          <select id="ov-size">
+            <option value="small">Chico (14%)</option>
+            <option value="medium" selected>Mediano (20%)</option>
+            <option value="large">Grande (28%)</option>
+          </select>
+        </label>
+        <label class="field">Foto especial (opcional)
+          <input type="file" id="ov-photo" accept="image/png,image/jpeg,image/webp" />
+        </label>
+        <label class="field">PNG en esquina (opcional)
+          <input type="file" id="ov-png" accept="image/png,image/webp" />
+        </label>
+        <label class="field">Desde (opcional)
+          <input type="datetime-local" id="ov-start" />
+        </label>
+        <label class="field">Hasta (opcional)
+          <input type="datetime-local" id="ov-end" />
+        </label>
+      </div>
+      <div style="text-align:center;">
+        <canvas id="ov-preview" width="420" height="910"></canvas>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;">Vista previa con márgenes seguros</div>
       </div>
     </div>
   </section>
@@ -249,7 +310,173 @@ document.querySelectorAll("#filters button").forEach(b => {
   };
 });
 
-reloadAll().catch(e => console.error(e));
+let ovPhotoKey = null;
+let ovPngKey = null;
+let ovPhotoImg = null;
+let ovPngImg = null;
+
+function loadImageEl(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
+}
+
+async function uploadFile(file) {
+  const res = await fetch("/api/upload", {
+    method: "POST",
+    headers: { "content-type": file.type || "image/png" },
+    body: file,
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+function drawOvPreview() {
+  const canvas = document.getElementById("ov-preview");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.fillStyle = "#F9C4CA";
+  ctx.fillRect(0, 0, w, h);
+
+  const bgImg = ovPhotoImg || document.getElementById("hero-img");
+  if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+    const fw = w * 0.78, fh = fw * (bgImg.naturalHeight / bgImg.naturalWidth);
+    const fx = (w - fw) / 2, fy = h * 0.24;
+    ctx.fillStyle = "#D89A25";
+    ctx.fillRect(fx - 12, fy - 12, fw + 24, fh + 24);
+    ctx.strokeStyle = "#191418";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(fx - 12, fy - 12, fw + 24, fh + 24);
+    ctx.drawImage(bgImg, fx, fy, fw, fh);
+  }
+
+  // Safe margin guides
+  const padX = w * 0.05, padTop = h * 0.08, padBot = h * 0.10;
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.setLineDash([6, 6]);
+  ctx.strokeRect(padX, padTop, w - padX * 2, h - padTop - padBot);
+  ctx.restore();
+
+  const pos = document.getElementById("ov-pos").value;
+  const sizeKey = document.getElementById("ov-size").value;
+  const text = document.getElementById("ov-text").value.trim();
+  const frac = sizeKey === "small" ? 0.14 : sizeKey === "large" ? 0.28 : 0.20;
+
+  let pngW = 0, pngH = 0;
+  if (ovPngImg && ovPngImg.naturalWidth > 0) {
+    pngW = w * frac;
+    pngH = pngW * (ovPngImg.naturalHeight / ovPngImg.naturalWidth);
+  }
+
+  const isRight = pos.endsWith("right");
+  const isBottom = pos.startsWith("bottom");
+  const textH = text ? 28 : 0;
+  const totalH = pngH + (pngH > 0 && text ? 6 : 0) + textH;
+
+  let y = isBottom ? (h - padBot - totalH) : padTop;
+  if (ovPngImg && ovPngImg.naturalWidth > 0) {
+    const x = isRight ? (w - padX - pngW) : padX;
+    ctx.drawImage(ovPngImg, x, y, pngW, pngH);
+    y += pngH + 6;
+  }
+  if (text) {
+    ctx.font = "bold 20px sans-serif";
+    ctx.textAlign = isRight ? "right" : "left";
+    ctx.textBaseline = "top";
+    const tx = isRight ? (w - padX) : padX;
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "#191418";
+    ctx.strokeText(text, tx, y);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(text, tx, y);
+  }
+}
+
+async function loadOverride() {
+  const target = document.getElementById("ov-user").value.trim() || userName;
+  if (!target) return;
+  const data = await api(`/api/override?user=${encodeURIComponent(target)}`);
+  const ov = data.override;
+  document.getElementById("ov-status").textContent = ov && ov.active ? `Activa para ${data.display_name}` : "Sin sorpresa activa";
+  if (ov) {
+    ovPhotoKey = ov.custom_r2_key;
+    ovPngKey = ov.overlay_r2_key;
+    document.getElementById("ov-text").value = ov.text || "";
+    document.getElementById("ov-pos").value = ov.position || "bottom-right";
+    document.getElementById("ov-size").value = ov.size || "medium";
+    ovPhotoImg = await loadImageEl(ov.custom_url);
+    ovPngImg = await loadImageEl(ov.overlay_url);
+  } else {
+    ovPhotoKey = null;
+    ovPngKey = null;
+    ovPhotoImg = null;
+    ovPngImg = null;
+  }
+  drawOvPreview();
+}
+
+document.getElementById("ov-photo").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const up = await uploadFile(f);
+  ovPhotoKey = up.r2_key;
+  ovPhotoImg = await loadImageEl(up.url);
+  drawOvPreview();
+};
+document.getElementById("ov-png").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const up = await uploadFile(f);
+  ovPngKey = up.r2_key;
+  ovPngImg = await loadImageEl(up.url);
+  drawOvPreview();
+};
+["ov-text", "ov-pos", "ov-size"].forEach(id => {
+  document.getElementById(id).oninput = drawOvPreview;
+  document.getElementById(id).onchange = drawOvPreview;
+});
+document.getElementById("ov-user").onchange = loadOverride;
+document.getElementById("ov-save").onclick = async () => {
+  const target = document.getElementById("ov-user").value.trim() || userName;
+  if (!target) return alert("Escribí el nombre del perfil destino");
+  const sVal = document.getElementById("ov-start").value;
+  const eVal = document.getElementById("ov-end").value;
+  await api("/api/override", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      user: target,
+      custom_r2_key: ovPhotoKey,
+      overlay_r2_key: ovPngKey,
+      text: document.getElementById("ov-text").value.trim() || null,
+      position: document.getElementById("ov-pos").value,
+      size: document.getElementById("ov-size").value,
+      starts_at: sVal ? Math.floor(new Date(sVal).getTime() / 1000) : null,
+      ends_at: eVal ? Math.floor(new Date(eVal).getTime() / 1000) : null,
+      active: true,
+    }),
+  });
+  await loadOverride();
+};
+document.getElementById("ov-clear").onclick = async () => {
+  const target = document.getElementById("ov-user").value.trim() || userName;
+  if (!target) return;
+  await api(`/api/override?user=${encodeURIComponent(target)}`, { method: "DELETE" });
+  await loadOverride();
+};
+
+reloadAll().then(() => {
+  if (userName && !document.getElementById("ov-user").value) {
+    document.getElementById("ov-user").value = userName;
+  }
+  loadOverride();
+}).catch(e => console.error(e));
 </script>
 </body>
 </html>

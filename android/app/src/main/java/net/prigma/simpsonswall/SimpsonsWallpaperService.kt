@@ -26,6 +26,8 @@ class SimpsonsWallpaperService : WallpaperService() {
         private val handler = Handler(Looper.getMainLooper())
         private val io = Executors.newSingleThreadExecutor()
         private var currentArt: Bitmap? = null
+        private var currentOverlay: Bitmap? = null
+        private var currentOverride: WallpaperOverride? = null
         private var visible = false
 
         private val tick = object : Runnable {
@@ -103,8 +105,15 @@ class SimpsonsWallpaperService : WallpaperService() {
             io.execute {
                 val item = ApiClient.fetchNext(base, user) ?: return@execute
                 val bmp = ApiClient.downloadCached(ctx, item) ?: return@execute
+                val ov = item.override
+                val ovBmp = ov?.overlayUrl?.let { url ->
+                    val key = url.hashCode().toUInt().toString(16)
+                    ApiClient.downloadUrlCached(ctx, url, "ov_$key.png")
+                }
                 Prefs.setCurrent(ctx, item.id, item.score)
                 currentArt = bmp
+                currentOverride = ov
+                currentOverlay = ovBmp
                 handler.post {
                     drawFrame()
                     ControlWidgetProvider.refreshAll(ctx)
@@ -119,6 +128,16 @@ class SimpsonsWallpaperService : WallpaperService() {
             if (canvas != null) {
                 try {
                     FrameRenderer.draw(canvas, bmp, Prefs.frameStyle(this@SimpsonsWallpaperService))
+                    val ov = currentOverride
+                    if (ov != null || currentOverlay != null) {
+                        FrameRenderer.drawOverlay(
+                            canvas,
+                            currentOverlay,
+                            ov?.text,
+                            ov?.position ?: "bottom-right",
+                            ov?.size ?: "medium"
+                        )
+                    }
                 } finally {
                     holder.unlockCanvasAndPost(canvas)
                 }

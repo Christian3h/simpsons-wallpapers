@@ -195,4 +195,65 @@ object FrameRenderer {
             }
         }
     }
+
+    fun drawOverlay(
+        canvas: Canvas,
+        overlayBmp: Bitmap?,
+        text: String?,
+        position: String,
+        size: String
+    ) {
+        if (overlayBmp == null && text.isNullOrBlank()) return
+        val w = canvas.width.toFloat()
+        val h = canvas.height.toFloat()
+        val padX = w * 0.05f
+        val padTop = h * 0.08f
+        val padBot = h * 0.10f
+
+        val frac = when (size) {
+            "small" -> 0.14f
+            "large" -> 0.28f
+            else -> 0.20f
+        }
+        val isRight = position.endsWith("right")
+        val isBottom = position.startsWith("bottom")
+
+        var pngW = 0f
+        var pngH = 0f
+        if (overlayBmp != null && overlayBmp.width > 0) {
+            pngW = w * frac
+            pngH = pngW * (overlayBmp.height.toFloat() / overlayBmp.width.toFloat())
+        }
+
+        val textSizePx = max(28f, w * 0.048f)
+        val textH = if (!text.isNullOrBlank()) textSizePx * 1.25f else 0f
+        val gap = if (pngH > 0f && textH > 0f) h * 0.008f else 0f
+        val totalH = pngH + gap + textH
+
+        var y = if (isBottom) h - padBot - totalH else padTop
+
+        if (overlayBmp != null && pngW > 0f) {
+            val x = if (isRight) w - padX - pngW else padX
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(overlayBmp, null, RectF(x, y, x + pngW, y + pngH), bmpPaint)
+            y += pngH + gap
+        }
+
+        if (!text.isNullOrBlank()) {
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = textSizePx
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = if (isRight) Paint.Align.RIGHT else Paint.Align.LEFT
+            }
+            val tx = if (isRight) w - padX else padX
+            val baseline = y + textSizePx
+            tp.style = Paint.Style.STROKE
+            tp.strokeWidth = max(4f, textSizePx * 0.18f)
+            tp.color = INK
+            canvas.drawText(text, tx, baseline, tp)
+            tp.style = Paint.Style.FILL
+            tp.color = Color.WHITE
+            canvas.drawText(text, tx, baseline, tp)
+        }
+    }
 }

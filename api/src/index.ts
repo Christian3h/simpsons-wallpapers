@@ -35,6 +35,20 @@ interface WallpaperRating {
   banned: boolean;
 }
 
+interface UserOverrideRow {
+  user_id: string;
+  custom_r2_key: string | null;
+  wallpaper_id: string | null;
+  overlay_r2_key: string | null;
+  overlay_text: string | null;
+  position: string;
+  size: string;
+  starts_at: number | null;
+  ends_at: number | null;
+  active: number;
+  updated_at: number;
+}
+
 type OptionalEnv = Env & {
   API_TOKEN?: string;
 };
@@ -114,6 +128,42 @@ function pickWeighted(rows: WallpaperRow[]): WallpaperRow {
   return rows[rows.length - 1];
 }
 
+function customUrl(key: string | null): string | null {
+  if (!key) return null;
+  return `/api/custom/${encodeURIComponent(key)}`;
+}
+
+async function getActiveOverride(db: D1Database, userId: string, now: number): Promise<UserOverrideRow | null> {
+  const row = await db
+    .prepare(
+      `SELECT * FROM user_overrides
+       WHERE user_id = ?
+         AND active = 1
+         AND (starts_at IS NULL OR starts_at <= ?)
+         AND (ends_at IS NULL OR ends_at >= ?)`,
+    )
+    .bind(userId, now, now)
+    .first<UserOverrideRow>();
+  return row ?? null;
+}
+
+function formatOverride(row: UserOverrideRow | null) {
+  if (!row) return null;
+  return {
+    user_id: row.user_id,
+    custom_r2_key: row.custom_r2_key,
+    custom_url: customUrl(row.custom_r2_key),
+    wallpaper_id: row.wallpaper_id,
+    overlay_r2_key: row.overlay_r2_key,
+    overlay_url: customUrl(row.overlay_r2_key),
+    text: row.overlay_text,
+    position: row.position,
+    size: row.size,
+    starts_at: row.starts_at,
+    ends_at: row.ends_at,
+    active: row.active === 1,
+  };
+}
 function withImageUrl(row: WallpaperRow, user: UserProfile, ratings: WallpaperRating[] = []) {
   return {
     ...row,
@@ -269,6 +319,7 @@ export default {
         const chosen = pickWeighted(pool);
 
         const now = Math.floor(Date.now() / 1000);
+        const activeOverride = await getActiveOverride(env.DB, user.id, now);
         const ratingsMap = await fetchRatingsByWallpaper(env.DB, [chosen.id]);
 
         ctx.waitUntil(
@@ -285,13 +336,31 @@ export default {
           ]),
         );
 
-        return json(
-          withImageUrl(
-            { ...chosen, last_shown_at: now, shown_count: chosen.shown_count + 1 },
-            user,
-            ratingsMap.get(chosen.id) ?? [],
-          ),
+        const basePayload = withImageUrl(
+          { ...chosen, last_shown_at: now, shown_count: chosen.shown_count + 1 },
+          user,
+          ratingsMap.get(chosen.id) ?? [],
         );
+
+        let overridePayload: Record<string, unknown> | null = null;
+        if (activeOverride) {
+          let overrideImageUrl = basePayload.image_url;
+          if (activeOverride.custom_r2_key) {
+            overrideImageUrl = customUrl(activeOverride.custom_r2_key)!;
+          } else if (activeOverride.wallpaper_id) {
+            overrideImageUrl = `/api/img/${encodeURIComponent(activeOverride.wallpaper_id)}`;
+          }
+          basePayload.image_url = overrideImageUrl;
+          overridePayload = {
+            text: activeOverride.overlay_text,
+            overlay_url: customUrl(activeOverride.overlay_r2_key),
+            position: activeOverride.position,
+            size: activeOverride.size,
+            has_custom_image: Boolean(activeOverride.custom_r2_key || activeOverride.wallpaper_id),
+          };
+        }
+
+        return json({ ...basePayload, override: overridePayload });
       }
 
       if (path === "/api/rate" && request.method === "POST") {
@@ -390,6 +459,108 @@ export default {
           offset,
           items: res.results.map((r) => withImageUrl(r, user, ratingsMap.get(r.id) ?? [])),
         });
+      }
+
+      if (path === "/api/upload" && request.method === "POST") {
+        const contentType = (request.headers.get("content-type") ?? "image/png").split(";")[0].trim().toLowerCase();
+        const extMap: Record<string, string> = {
+          "image/png": "png",
+          "image/jpeg": "jpg",
+          "image/jpg": "jpg",
+          "image/webp": "webp",
+        };
+        const ext = extMap[contentType];
+        if (!ext) {
+          return json({ error: "unsupported_media_type" }, 400);
+        }
+        const key = `custom/${crypto.randomUUID()}.${ext}`;
+        await env.IMAGES.put(key, request.body, {
+          httpMetadata: { contentType },
+        });
+        return json({ ok: true, r2_key: key, url: customUrl(key) });
+      }
+
+      if (path.startsWith("/api/custom/") && request.method === "GET") {
+        const key = decodeURIComponent(path.slice("/api/custom/".length));
+        if (!key.startsWith("custom/") || key.includes("..")) {
+          return json({ error: "invalid_key" }, 400);
+        }
+        const obj = await env.IMAGES.get(key);
+        if (!obj) return json({ error: "not_found" }, 404);
+        const headers = new Headers();
+        obj.writeHttpMetadata(headers);
+        headers.set("etag", obj.httpEtag);
+        headers.set("cache-control", "public, max-age=31536000, immutable");
+        return new Response(obj.body, { headers });
+      }
+
+      if (path === "/api/override" && request.method === "GET") {
+        const user = parseUser(url.searchParams.get("user"));
+        const row = await env.DB.prepare(`SELECT * FROM user_overrides WHERE user_id = ?`)
+          .bind(user.id)
+          .first<UserOverrideRow>();
+        return json({ user: user.id, display_name: user.displayName, override: formatOverride(row ?? null) });
+      }
+
+      if (path === "/api/override" && request.method === "POST") {
+        const body = await request.json<{
+          user?: string;
+          custom_r2_key?: string | null;
+          wallpaper_id?: string | null;
+          overlay_r2_key?: string | null;
+          text?: string | null;
+          position?: string;
+          size?: string;
+          starts_at?: number | null;
+          ends_at?: number | null;
+          active?: boolean;
+        }>();
+        const user = parseUser(body.user ?? url.searchParams.get("user"));
+        const pos = ["top-left", "top-right", "bottom-left", "bottom-right"].includes(body.position ?? "")
+          ? body.position!
+          : "bottom-right";
+        const size = ["small", "medium", "large"].includes(body.size ?? "") ? body.size! : "medium";
+        const text = typeof body.text === "string" ? body.text.trim().slice(0, 120) || null : null;
+        const active = body.active === false ? 0 : 1;
+        const now = Math.floor(Date.now() / 1000);
+
+        await env.DB.batch([
+          ensureUserStmt(env.DB, user),
+          env.DB.prepare(
+            `INSERT INTO user_overrides (user_id, custom_r2_key, wallpaper_id, overlay_r2_key, overlay_text, position, size, starts_at, ends_at, active, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id) DO UPDATE SET
+               custom_r2_key = excluded.custom_r2_key,
+               wallpaper_id = excluded.wallpaper_id,
+               overlay_r2_key = excluded.overlay_r2_key,
+               overlay_text = excluded.overlay_text,
+               position = excluded.position,
+               size = excluded.size,
+               starts_at = excluded.starts_at,
+               ends_at = excluded.ends_at,
+               active = excluded.active,
+               updated_at = excluded.updated_at`,
+          ).bind(
+            user.id,
+            body.custom_r2_key ?? null,
+            body.wallpaper_id ?? null,
+            body.overlay_r2_key ?? null,
+            text,
+            pos,
+            size,
+            body.starts_at ?? null,
+            body.ends_at ?? null,
+            active,
+            now,
+          ),
+        ]);
+        return json({ ok: true, user: user.id, display_name: user.displayName });
+      }
+
+      if (path === "/api/override" && request.method === "DELETE") {
+        const user = parseUser(url.searchParams.get("user"));
+        await env.DB.prepare(`DELETE FROM user_overrides WHERE user_id = ?`).bind(user.id).run();
+        return json({ ok: true, user: user.id });
       }
 
       if (path.startsWith("/api/img/") && request.method === "GET") {

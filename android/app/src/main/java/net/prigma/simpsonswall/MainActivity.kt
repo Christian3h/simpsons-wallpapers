@@ -55,7 +55,7 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#EEF1F6"))
         })
         titleCol.addView(TextView(this).apply {
-            text = "Marco paramétrico · v0.3.0"
+            text = "Marco paramétrico · v0.4.0"
             textSize = 12.5f
             setTextColor(Color.parseColor("#FACC15"))
         })

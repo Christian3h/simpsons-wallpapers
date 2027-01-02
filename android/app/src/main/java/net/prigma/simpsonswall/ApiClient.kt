@@ -16,13 +16,21 @@ data class WallpaperRating(
     val banned: Boolean
 )
 
+data class WallpaperOverride(
+    val text: String?,
+    val overlayUrl: String?,
+    val position: String,
+    val size: String
+)
+
 data class WallpaperItem(
     val id: String,
     val imageUrl: String,
     val score: Int?,
     val width: Int,
     val height: Int,
-    val ratings: List<WallpaperRating> = emptyList()
+    val ratings: List<WallpaperRating> = emptyList(),
+    val override: WallpaperOverride? = null
 )
 
 data class ApiStats(
@@ -62,22 +70,37 @@ object ApiClient {
                     )
                 }
             }
+            val ovObj = json.optJSONObject("override")
+            val ov = if (ovObj != null) {
+                WallpaperOverride(
+                    text = if (ovObj.isNull("text")) null else ovObj.optString("text", "").ifBlank { null },
+                    overlayUrl = if (ovObj.isNull("overlay_url")) null else baseUrl + ovObj.optString("overlay_url"),
+                    position = ovObj.optString("position", "bottom-right"),
+                    size = ovObj.optString("size", "medium")
+                )
+            } else null
             WallpaperItem(
                 id = json.getString("id"),
                 imageUrl = baseUrl + json.getString("image_url"),
                 score = if (json.isNull("score")) null else json.getInt("score"),
                 width = json.optInt("enh_w", 0),
                 height = json.optInt("enh_h", 0),
-                ratings = ratings
+                ratings = ratings,
+                override = ov
             )
         }
     }
 
     fun downloadCached(ctx: Context, item: WallpaperItem): Bitmap? {
+        val key = item.imageUrl.hashCode().toUInt().toString(16)
+        return downloadUrlCached(ctx, item.imageUrl, "${item.id}_$key.webp")
+    }
+
+    fun downloadUrlCached(ctx: Context, fullUrl: String, filename: String): Bitmap? {
         val dir = File(ctx.cacheDir, "wallpapers").apply { mkdirs() }
-        val file = File(dir, "${item.id}.webp")
+        val file = File(dir, filename)
         if (!file.exists()) {
-            val conn = (URL(item.imageUrl).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000
                 readTimeout = 15000
             }
